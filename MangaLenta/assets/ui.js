@@ -782,9 +782,14 @@ $('search').onsubmit=async ev=>{
     picked=Boolean(currentHints[0]);
     chosen=currentHints[0]||{title:input,names:[]};recommendationScroll=null;$('backToRecommendations').hidden=true;
   }
-  chosen=catalogueTitle(chosen);const q=picked||input.includes(' / ')?chosen.title:input;$('query').value=q;
+  chosen=catalogueTitle(chosen);
+  const known=knownTitle(chosen.title);
+  if(known)chosen={...chosen,...known,names:strings([titles(known),titles(chosen)])};
+  const q=picked||known||input.includes(' / ')?chosen.title:input;$('query').value=q;
   hideHints();clearOverview();prepareTitlePanel();$('query').blur();const token=++generation;
-  const entry=chosen||currentHints.find(t=>titles(t).some(n=>normalizeTitle(n)===normalizeTitle(q)))||knownTitle(q), terms=entry?strings([q,titles(entry)]):[q];
+  const entry=chosen;
+  const ambiguous=new Set((known?.ambiguousNames||[]).map(normalizeTitle));
+  const terms=strings([q,titles(entry)]).filter(term=>!ambiguous.has(normalizeTitle(term)));
   const last=latestReading(entry||{title:q});
   preferredList=null;
   if(last&&chosen){
@@ -820,7 +825,7 @@ $('search').onsubmit=async ev=>{
       if(matches.length!==1)return;
       for(const name of titles(matches[0])){
         const key=normalizeTitle(name);
-        if(!keys.includes(key)){keys.push(key);terms.push(name);}
+        if(!ambiguous.has(key)&&!keys.includes(key)){keys.push(key);terms.push(name);}
       }
     }catch{}
   };
@@ -991,8 +996,7 @@ $('search').onsubmit=async ev=>{
         const count='В списке: '+rows.length+' · '+rows[rows.length-1].label;
         try{
           if(s.siteReader){
-            const reader=await html(sample.id,s.ref);
-            checkAccess(reader.body,reader.url);
+            const reader=await checkedSitePage(chapterSiteUrl(s,t,sample),s.ref);
             if(!reader.doc.title.includes('Глава'))throw Error('Страница главы недоступна');
             rank=2;status=count+' · Читать на сайте';
           }else{
@@ -1010,9 +1014,15 @@ $('search').onsubmit=async ev=>{
         }catch(e){
           gate=e.access;
           if(!gate&&(e.siteReader||(usesGroupReader(s.name)&&/HTTP 300\b/.test(e.message)))){
-            t.webReader=true;rank=2;
-            const reason=e.siteReader?'список картинок не распознан':message(e);
-            status=count+' · Читать на сайте · '+sample.label+': '+reason;
+            try{
+              await checkedSitePage(chapterSiteUrl(s,t,sample),s.ref);
+              if(token!==generation)return;
+              t.webReader=true;rank=2;
+              status=count+' · Читать на сайте · '+sample.label;
+            }catch(error){
+              if(token!==generation)return;
+              gate=error.access;status=count+' · '+sample.label+' · '+message(error);
+            }
           }
           else if(usesGroupReader(s.name)&&['age','ageLogin','login'].includes(gate)){
             t.webReader=true;
@@ -1188,8 +1198,11 @@ function changeReaderSettings(){
 let autoShapeChecked=false;
 function start(i,snap=null,opening=null){
   if(selected.s.siteReader||(selected.t.webReader&&!selected.tryInternal)){
-    const {s,t,rows}=selected,c=rows[i];mark={s:s.name,id:t.id,title:t.title,c:c.id,n:c.n,v:c.v,label:c.label,page:0,fraction:0,seriesKey:snap?.seriesKey||overviewKey,total:rows.length,web:true};
-    remember(mark);store('bookmark',JSON.stringify(mark));App.openSite(workingUrl(c.id));return;
+    const {s,t,rows}=selected,c=rows[i];
+    return openChapterSite(s,t,c,()=>{
+      mark={s:s.name,id:t.id,title:t.title,c:c.id,n:c.n,v:c.v,label:c.label,page:0,fraction:0,seriesKey:snap?.seriesKey||overviewKey,total:rows.length,web:true};
+      remember(mark);store('bookmark',JSON.stringify(mark));
+    });
   }
   // Авторежим: манхва и маньхуа — лента, остальное — книга; форма страниц уточнит в appendChapter
   const format=publication(null,selected.t.format||profileFor(selected.t).format||knownTitle(selected.t.title)?.format).format;
@@ -1206,8 +1219,7 @@ function siteClosed(){
   if(screen==='home'&&!$('welcome').hidden)renderHomeReading();
 }
 function accessButton(s,t,c,gate,retry){
-  const page=c&&s===re?'https://recomics.org/manga/'+enc(t.id)+'/'+enc(c.id)+'?page=1':
-    c&&s!==lib&&/^https:\/\//.test(c.id)?c.id:t?publicTitle(s,t):null;
+  const page=c?chapterSiteUrl(s,t,c):t?publicTitle(s,t):null;
   const age=gate==='age';
   let url=page||(s===re?'https://recomics.org/':s.ref);
   if(!age&&s===shi)url=s.ref+'/login/?next='+enc(new URL(url).pathname);
@@ -1218,13 +1230,36 @@ function accessButton(s,t,c,gate,retry){
     if(!age&&App.openLogin)App.openLogin(workingUrl(url));else App.openSite(workingUrl(url));
   },'siteLogin');
 }
+function chapterSiteUrl(s,t,c){
+  if(s===lib)return publicTitle(s,t);
+  if(s===re)return 'https://recomics.org/manga/'+enc(t.id)+'/'+enc(c.id)+'?page=1';
+  return s.chapterUrl?.(c)||abs(c.id);
+}
+let siteOpenSequence=0;
+async function openChapterSite(s,t,c,onOpen){
+  const url=chapterSiteUrl(s,t,c);
+  const request=++siteOpenSequence,navigation=navigationVersion;
+  const active=()=>request===siteOpenSequence&&navigation===navigationVersion;
+  try{
+    if(!url)throw Error('Адрес главы отсутствует');
+    const page=await checkedSitePage(url,s.ref);
+    if(!active())return;
+    onOpen();
+    App.openSite(page.finalUrl);
+  }catch(e){
+    if(!active())return;
+    const reason=/HTTP 404\b/.test(e.message)?'Сайт не нашёл эту главу.':message(e);
+    openInfo(c.label+' · '+s.name,body=>{
+      body.append(text('p',reason,'note'));
+      if(e.access&&e.access!=='rights')body.append(accessButton(s,t,c,e.access,()=>openChapterSite(s,t,c,onOpen)));
+    });
+  }
+}
 function chapterSiteButton(s,t,c,retry){
-  const url=s===lib?publicTitle(s,t):s===re?'https://recomics.org/manga/'+enc(t.id)+'/'+enc(c.id)+'?page=1':c.id;
   const token=session;
-  return action('Открыть '+(s===lib?'произведение':'главу')+' на сайте · '+s.name,()=>{
+  return action('Открыть '+(s===lib?'произведение':'главу')+' на сайте · '+s.name,()=>openChapterSite(s,t,c,()=>{
     returnFromSite=usesGroupReader(s.name)?null:()=>{if(session===token&&screen==='reader')retry();};
-    App.openSite(workingUrl(url));
-  });
+  }));
 }
 async function probeChapter(source,c){
   const pages=await source.pages(c);

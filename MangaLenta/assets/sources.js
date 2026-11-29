@@ -54,31 +54,33 @@ async function request(url,ref='',site=''){
   const primary=group[0],active=activeOrigins.get(primary);
   const preferred=active||origin;
   const attempts=[preferred,...group.filter(v=>v!==preferred)];
-  let last;
+  let last,missing;
   for(const host of attempts){
     const referer=ref&&group.includes(new URL(ref).origin)?onOrigin(ref,host):workingUrl(ref);
     try{
       const response=await fetchOne(onOrigin(url,host),referer,site);
-      if(primary==='https://readmanga.live'&&/^\s*NOT FOUND(?: IN THE ADDRESS)?\s*$/i.test(response.body))throw Error('IOException: зеркало не вернуло страницу');
+      if(primary==='https://readmanga.live'&&isMissingPage(response.body))throw Error('HTTP 404');
       response.finalUrl=response.url;
       if(response.url&&group.includes(new URL(response.url).origin))response.url=onOrigin(response.url,primary);
       rememberOrigin(primary,host);return response;
     }catch(e){
       const transient=/UnknownHost|ConnectException|Socket(?:Timeout)?Exception|IOException|Timeout|SSL|Время ожидания|HTTP (?:408|500|502|503|504)\b/i.test(e.message);
       if(e.access){rememberOrigin(primary,host);throw e;}
-      if(primary==='https://readmanga.live'&&host!==attempts.at(-1)&&/HTTP 404/.test(e.message)&&new URL(url).pathname.startsWith('/search/')){last=e;continue;}
+      if(primary==='https://readmanga.live'&&/HTTP 404\b/.test(e.message)){missing=e;continue;}
       if((/HTTP \d{3}/.test(e.message)&&!/HTTP (?:408|500|502|503|504)\b/.test(e.message))||!transient)throw e;
       last=e;
     }
   }
+  if(missing)throw missing;
   rememberOrigin(primary,null);
   throw Object.assign(Error('Не удалось подключиться: '+attempts.map(x=>new URL(x).hostname).join(', ')),{mirrorsDown:true,cause:last});
 }
-function fetchOne(url,ref='',site=''){
+function fetchOne(url,ref='',site='',senkuroBody){
   return new Promise((resolve,reject)=>{
     const id=++seq;
     const timer=setTimeout(()=>{pending.delete(id);reject(Error('Время ожидания истекло · '+new URL(url).hostname));},45000);
-    pending.set(id,{resolve,reject,timer,chunks:[]});App.fetch(id,url,ref,site);
+    pending.set(id,{resolve,reject,timer,chunks:[]});
+    if(senkuroBody)App.fetchSenkuro(id,senkuroBody);else App.fetch(id,url,ref,site);
   });
 }
 const enc=encodeURIComponent;
@@ -214,6 +216,17 @@ async function html(url,ref){
   if(/just a moment|проверка браузера|access denied|ddos.guard/i.test(doc.title))throw Error('Сайт запрашивает проверку браузера');
   return {doc,url:r.url,finalUrl:r.finalUrl||r.url,base:abs(doc.querySelector('base[href]')?.getAttribute('href'),r.url)||r.url,body:r.body};
 }
+function isMissingPage(text){
+  return /^(?:error\s+)?(?:404(?:\s*[.:–—-]\s*|\s+))?(?:not found(?: in the address)?|(?:глава|страница|произведение) не найден[ао]?)[.!]?$/i.test(text.trim().replace(/\s+/g,' '))||/^404$/.test(text.trim());
+}
+async function checkedSitePage(url,ref){
+  const page=await html(url,ref);
+  const heading=page.doc.querySelector('main h1,h1');
+  if((new URL(url).pathname!=='/'&&new URL(page.finalUrl).pathname==='/')||
+    [page.doc.title,heading?.textContent||'',page.doc.body.textContent].some(isMissingPage))throw Error('HTTP 404');
+  checkAccess(page.body,page.finalUrl||page.url);
+  return page;
+}
 function abs(s,base){if(typeof s!=='string'||!s.trim())return null;try{const u=new URL(s,base);return u.protocol==='https:'?u.href:null;}catch(e){return null;}}
 function titleLinks(page,selector,pattern){
   let list=[];for(const a of page.doc.querySelectorAll(selector)){
@@ -335,6 +348,7 @@ const knownSeries=[
   {title:'Младший сын мастера меча',names:['Младший сын мечника','Swordmaster’s Youngest Son','Swordmaster’s Youngest Child','Geomsulmyeong-ga Magnaeadeul']},
   {title:'Я стал графским ублюдком',names:["Trash of the Count's Family","Lout of Count’s Family","Lout of Count's Family","Отброс графской семьи"]},
   {title:'Поднятие уровня в одиночку',names:['Solo Leveling','Только я возьму новый уровень','Я поднимаю уровень в одиночку','I Alone Level Up']},
+  {title:'Получеловек',format:'манга',names:['Ajin','Ajin: Demi-Human'],ambiguousNames:['Нелюдь']},
   {title:'Фогленд',names:['Fog Land','Fogland']}
 ];
 function knownTitle(q){return knownSeries.find(t=>titles(t).some(n=>normalizeTitle(n)===normalizeTitle(q)));}
@@ -599,7 +613,99 @@ const hub={name:'MangaHub',ref:'https://mangahub.cc',
   }
 };
 
-const sources=[lib,re,group('ReadManga','https://readmanga.live'),mango,acomics,tl,desu,shi,hub];
+async function senkuroQuery(query,variables,field){
+  const url='https://api.senkuro.com/graphql';
+  const response=await fetchOne(url,'','',JSON.stringify({query,variables}));
+  const result=JSON.parse(response.body),value=result.data?.[field];
+  if(value!=null)return value;
+  const reason=result.errors?.[0]?.message||'Senkuro не вернул данные';
+  checkAccess(reason);
+  throw Error(reason);
+}
+const senkuro={name:'Senkuro',ref:'https://senkuro.com',
+  titleUrl(id){return this.ref+'/manga/'+enc(id.split(',,')[1]);},
+  chapterUrl(c){
+    const [,title,,chapterSlug]=c.id.split(',,');
+    return this.ref+'/manga/'+enc(title)+'/chapters/'+enc(chapterSlug);
+  },
+  async search(q){
+    const result=await senkuroQuery(
+      'query Find($q:String){mangaTachiyomiSearch(query:$q){mangas{id slug titles{lang content} alternativeNames{content} cover{original{url}}}}}',
+      {q},'mangaTachiyomiSearch');
+    return (result.mangas||[]).filter(t=>t.id&&/^[\w-]+$/.test(t.slug)).map(t=>{
+      const russian=t.titles?.find(n=>n.lang?.toLowerCase()==='ru')?.content;
+      const names=strings([russian,t.titles?.map(n=>n.content),t.alternativeNames?.map(n=>n.content)]);
+      return {id:t.id+',,'+t.slug,title:names[0],names,cover:abs(t.cover?.original?.url,this.ref)};
+    }).filter(t=>t.title&&!excludedTitle(t.title));
+  },
+  async chapters(t){
+    const [mangaId]=t.id.split(',,');
+    const result=await senkuroQuery(
+      'query Chapters($mangaId:ID!){mangaTachiyomiChapters(mangaId:$mangaId){message chapters{id slug name number volume}}}',
+      {mangaId},'mangaTachiyomiChapters');
+    if(!result.chapters?.length&&result.message){checkAccess(result.message);throw Error(result.message);}
+    return cleanChapters((result.chapters||[]).filter(c=>c.id&&/^[\w-]+$/.test(c.slug)&&c.number!=null).map(c=>
+      chapter(t.id+',,'+c.id+',,'+c.slug,c.number,c.volume,c.name?'Глава '+c.number+' · '+c.name:'')));
+  },
+  async pages(c){
+    const [mangaId,,chapterId]=c.id.split(',,');
+    const result=await senkuroQuery(
+      'query Pages($mangaId:ID!,$chapterId:ID!){mangaTachiyomiChapterPages(mangaId:$mangaId,chapterId:$chapterId){pages{url}}}',
+      {mangaId,chapterId},'mangaTachiyomiChapterPages');
+    c.readerRef=this.chapterUrl(c);
+    return (result.pages||[]).map(p=>abs(p.url,this.ref)).filter(Boolean);
+  }
+};
+const mangaPoisk={
+  name:'МангаПоиск',ref:'https://mangapoisk.me',
+  async search(q){
+    if(q.length<3)return [];
+    const p=await html(this.ref+'/search?q='+enc(q),this.ref);
+    checkAccess(p.body,p.url);
+    return unique([...p.doc.querySelectorAll('article.card')].map(card=>{
+      const link=card.querySelector('a.card-about[href]');
+      const id=abs(link?.getAttribute('href'),p.url);
+      if(!id||new URL(id).origin!==this.ref||!/^\/manga\/[^/]+\/?$/.test(new URL(id).pathname))return null;
+      const names=strings([card.querySelector('.card-title,.entry-title')?.textContent.split(/\s*\/\s*/)]);
+      const image=card.querySelector('a img');
+      const cover=abs(image?.getAttribute('data-src')||image?.getAttribute('src'),p.url);
+      return names.length?{id,title:names[0],names,cover}:null;
+    }).filter(t=>t&&!excludedTitle(t.title)),t=>t.id);
+  },
+  async chapters(t){
+    const title=new URL(t.id);
+    title.searchParams.set('tab','chapters');
+    const p=await checkedSitePage(title.href,this.ref);
+    Object.assign(t,documentMeta(p));
+    const list=t.id.replace(/\/$/,'')+'/chaptersList';
+    const first=await checkedSitePage(list,p.url);
+    const rows=[];
+    const collect=page=>{
+      for(const item of page.doc.querySelectorAll('.chapter-item')){
+        const link=item.querySelector('a[href]');
+        const id=abs(link?.getAttribute('href'),page.url);
+        const label=item.querySelector('.chapter-title')?.textContent.trim()||'';
+        if(!id||new URL(id).origin!==this.ref||!label)continue;
+        const n=label.match(/глава\s*([\d.,]+)/i)?.[1];
+        const v=label.match(/том\s*(\d+)/i)?.[1];
+        rows.push(chapter(id,n,v,label));
+      }
+    };
+    collect(first);
+    const pageNumbers=[...first.doc.querySelectorAll('li.page-item')].map(item=>Number(item.textContent.trim()));
+    const last=Math.max(1,...pageNumbers.filter(Number.isInteger));
+    for(let index=2;index<=last;index++)collect(await checkedSitePage(list+'?page='+index,p.url));
+    if(!rows.length)throw Error('Список глав недоступен');
+    return cleanChapters(rows);
+  },
+  async pages(c){
+    const p=await checkedSitePage(c.id,this.ref);
+    c.readerRef=p.finalUrl;
+    return [...new Set([...p.doc.querySelectorAll('img.page-image')].map(img=>
+      abs(img.getAttribute('data-src')||img.getAttribute('src'),p.url)).filter(Boolean))];
+  }
+};
+const sources=[lib,re,group('ReadManga','https://readmanga.live'),mango,acomics,tl,desu,shi,hub,senkuro,mangaPoisk];
 const searchCache=new Map();
 function lookup(s,q){
   const key=s.name+'|'+normalizeTitle(q),now=Date.now(),hit=searchCache.get(key);
@@ -610,6 +716,7 @@ function lookup(s,q){
   return promise;
 }
 function publicTitle(s,t){
+  if(s.titleUrl)return s.titleUrl(t.id);
   if(s===lib)return 'https://mangalib.org/ru/manga/'+enc(t.id);
   if(s===re)return 'https://recomics.org/manga/'+enc(t.id)+'/main';
   return /^https:\/\//.test(t.id)?t.id:null;
