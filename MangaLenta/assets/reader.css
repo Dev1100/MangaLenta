@@ -101,6 +101,15 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
   column-gap: 2px;
 }
+/* Корешок (настройка «Разделитель»): страницы сходятся к нему, тень по краям; у Fold он ложится на сгиб.
+   Анимация листания рисует тот же корешок на canvas (reader.js, paintReaderGutter) */
+.bookReader[data-gutter="spine"].hasBookPages #strip[data-spread="double"] {
+  --gutter: clamp(14px, 2.4vw, 28px);
+  column-gap: var(--gutter);
+  background: linear-gradient(90deg, transparent calc(50% - var(--gutter) / 2),
+    rgb(0 0 0 / .55) calc(50% - var(--gutter) / 2), rgb(255 255 255 / .07) 50%,
+    rgb(0 0 0 / .55) calc(50% + var(--gutter) / 2), transparent calc(50% + var(--gutter) / 2));
+}
 
 .bookReader[data-direction="rtl"] #strip[data-spread="double"] { direction: rtl; }
 .bookReader #strip > .page, .bookReader.hasBookPages #strip > :not(.page) { display: none; }
@@ -137,6 +146,8 @@
   -webkit-user-drag: none;
 }
 .bookReader .page:not(.loaded) img { opacity: 0; }
+.bookReader .page.fillPage img { object-fit: cover; object-position: center; }
+.bookReader .page.fillPage { overflow: hidden; }
 .bookReader .page[data-visible="left"] img { object-position: right center; }
 .bookReader .page[data-visible="right"] img { object-position: left center; }
 .bookReader .page > button { max-width: 100%; }

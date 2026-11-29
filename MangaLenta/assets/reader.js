@@ -56,7 +56,7 @@ class ChapterReader {
       if (!this.root.hidden && this.active && (this.spread !== spread || this.turn)) {
         this.stopTurn();
         this.render();
-      }
+      } else if (!this.root.hidden && this.active) this.applyFill();
     }).observe(this.root);
   }
 
@@ -70,6 +70,8 @@ class ChapterReader {
     return changed;
   }
   get rtl() { return this.settings.direction === 'rtl'; }
+  // настройка «Заполнение»: насколько можно увеличить страницу, подрезав края, чтобы убрать полосы фона
+  get fillLimit() { return { none: 1, strong: 1.12 }[this.settings.fill] || 1.06; }
   get current() { return this.pages[this.index]; }
 
   readSettings() {
@@ -79,6 +81,7 @@ class ChapterReader {
     this.root.classList.toggle('bookReader', this.active);
     this.root.dataset.readerPaper = this.settings.paper;
     this.root.dataset.direction = this.settings.direction;
+    this.root.dataset.gutter = this.settings.gutter || 'spine';
     this.previous.textContent = this.rtl ? '›' : '‹';
     this.next.textContent = this.rtl ? '‹' : '›';
     this.form.querySelectorAll('[data-book-setting]').forEach(control => {
@@ -147,7 +150,24 @@ class ChapterReader {
     });
     this.strip.dataset.spread = visible.length === 2 ? 'double' : 'single';
     this.root.classList.toggle('hasBookPages', visible.length > 0);
+    this.applyFill();
     document.getElementById('readerPageControls').hidden = visible.length === 0;
+  }
+
+  // Страница чуть уже половины экрана — по бокам полосы фона. Если до заполнения не хватает до 6%,
+  // увеличиваем и подрезаем белые поля сверху и снизу (object-fit: cover); иначе рисунок не режем
+  applyFill() {
+    const visible = [...this.strip.querySelectorAll('.page[data-visible]')];
+    const { width, height } = this.strip.getBoundingClientRect();
+    const gap = visible.length === 2 ? parseFloat(getComputedStyle(this.strip).columnGap) || 0 : 0;
+    for (const box of this.strip.querySelectorAll('.page.fillPage')) box.classList.remove('fillPage');
+    for (const box of visible) {
+      const image = box.querySelector('.pageImage');
+      if (!image?.naturalWidth || !width || !height) continue;
+      const slot = (width - gap) / visible.length;
+      const contain = Math.min(slot / image.naturalWidth, height / image.naturalHeight);
+      if (readerFit(slot, height, image.naturalWidth, image.naturalHeight, this.fillLimit) > contain) box.classList.add('fillPage');
+    }
   }
 
   imageChanged() {
@@ -263,12 +283,12 @@ class ChapterReader {
     if (!group) return [];
     const boxes = this.pages.slice(group.first, group.end);
     if (this.rtl && boxes.length === 2) boxes.reverse();
-    const gap = boxes.length === 2 ? 2 : 0;
+    const gap = boxes.length === 2 ? parseFloat(getComputedStyle(this.strip).columnGap) || 2 : 0;
     const slot = (bounds.width - gap) / boxes.length;
     return boxes.map((box, i) => {
       const image = box.querySelector('.pageImage');
       const naturalWidth = image?.naturalWidth || 720, naturalHeight = image?.naturalHeight || 1000;
-      const fit = Math.min(slot / naturalWidth, bounds.height / naturalHeight);
+      const fit = readerFit(slot, bounds.height, naturalWidth, naturalHeight, this.fillLimit);
       const width = naturalWidth * fit, height = naturalHeight * fit;
       const inset = boxes.length === 1 ? (slot - width) / 2 : i === 0 ? slot - width : 0;
       return { image, x: i * (slot + gap) + inset, y: (bounds.height - height) / 2, width, height };
@@ -306,6 +326,7 @@ class ChapterReader {
     const distance = Math.hypot(corner.x - point.x, corner.y - point.y);
     context.fillStyle = turn.color;
     context.fillRect(0, 0, width, height);
+    if (turn.current.length === 2 && this.root.dataset.gutter === 'spine') paintReaderGutter(context, turn.current);
     if (distance < 1) {
       turn.current.forEach(page => drawReaderPage(context, page));
       return;
@@ -434,4 +455,24 @@ function pathReaderLeaf(context, points) {
   context.moveTo(...points[0]);
   for (const point of points.slice(1)) context.lineTo(...point);
   context.closePath();
+}
+
+// Корешок между страницами разворота — как фон #strip в reader.css, чтобы при листании он не пропадал
+function paintReaderGutter(context, pages) {
+  const [a, b] = [...pages].sort((x, y) => x.x - y.x);
+  const left = a.x + a.width, right = b.x;
+  if (right - left < 4) return;
+  const gradient = context.createLinearGradient(left, 0, right, 0);
+  gradient.addColorStop(0, 'rgba(0,0,0,.55)');
+  gradient.addColorStop(.5, 'rgba(255,255,255,.07)');
+  gradient.addColorStop(1, 'rgba(0,0,0,.55)');
+  context.fillStyle = gradient;
+  context.fillRect(left, 0, right - left, context.canvas.height);
+}
+
+// Вписать страницу; если до заполнения слота не хватает не больше limit (1.06 = 6%), заполнить (лишнее уходит за край)
+function readerFit(slotWidth, slotHeight, naturalWidth, naturalHeight, limit = 1.06) {
+  const contain = Math.min(slotWidth / naturalWidth, slotHeight / naturalHeight);
+  const cover = Math.max(slotWidth / naturalWidth, slotHeight / naturalHeight);
+  return cover / contain <= limit ? cover : contain;
 }
