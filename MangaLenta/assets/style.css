@@ -412,3 +412,15 @@ button[aria-busy=true]{opacity:.6}
 .relatedCard .missingCover{display:grid;place-items:center;font:30px Georgia,serif;color:var(--muted)}
 .relatedCard small{color:var(--accent);font-size:11.5px;margin-top:3px}
 .relatedCard span:last-child{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font-size:13px;line-height:1.25}
+/* Раскрытый Fold и планшеты: шире колонка, карточка тайтла слева, источники справа, главы и история — сеткой */
+@media (min-width: 860px) {
+  main { max-width: 1080px; }
+  #titleContent:has(#overview:not([hidden])) { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); grid-template-rows: auto 1fr; column-gap: 28px; align-items: start; }
+  #titleContent:has(#overview:not([hidden])) #titleAside { grid-column: 1; grid-row: 1 / span 2; position: sticky; top: 12px; min-width: 0; }
+  #titleContent:has(#overview:not([hidden])) #resultsHeading { grid-column: 2; grid-row: 1; margin-top: 24px; }
+  #titleContent:has(#overview:not([hidden])) #results { grid-column: 2; grid-row: 2; }
+  #chapters { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); column-gap: 28px; }
+  #chapters > :not(button) { grid-column: 1 / -1; }
+  #resume, #savedList { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 28px; }
+  #resume > p, #savedList > p { grid-column: 1 / -1; }
+}
