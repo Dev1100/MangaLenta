@@ -1,0 +1,22 @@
+name: Publish MangaLenta 1.0.3
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-1.0.3.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify signed APK and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          apk=MangaLenta-1.0.3.apk
+          gh api -H 'Accept: application/vnd.github.raw+json' "repos/$GH_REPO/git/blobs/a2d29af2c022f803bff61e1eb58780fd692fa167" > "$apk"
+          echo "4552fa7a58d340f36a062a17ba4fd4489fb9796394dc59be11079c22ad16d34c  $apk" | sha256sum -c -
+          gh release create v1.0.3 "$apk" --target "$GITHUB_SHA" --title 'МангаЛента 1.0.3' --notes 'Из карточки произведения теперь можно вернуться к результатам раздела «Что почитать?». Свечение кнопки поддержки стало мягче. МангаЛента скачивает следующие обновления внутри приложения и показывает прогресс в процентах. Исходный код опубликован под лицензией MIT.'
