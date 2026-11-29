@@ -421,7 +421,10 @@ function show(id){
   closeMenu();
   lastTap=down=null;
   if(id!=='reader'&&$('reader').classList.contains('immersive'))setReadingMode(false);
-  if(id==='home')$('saveOverview').refresh?.();
+  if(id==='home'){
+    $('saveOverview').refresh?.();
+    if(!$('welcome').hidden)renderHomeReading();
+  }
   screen=id;for(const s of ['home','details','reader','history','saved','guide','recommend','top'])$(s).hidden=s!==id;
   scrollTo(0,0);
 }
@@ -434,6 +437,7 @@ function back(){
   else if(screen==='details'){session++;show(detailsParent);if(detailsParent==='history')resume();}
   else if(screen==='history'||screen==='saved'||screen==='guide'||screen==='recommend'||screen==='top'){show('home');}
   else if(screen==='home'&&recommendationScroll!==null)returnToRecommendations();
+  else if(screen==='home'&&$('welcome').hidden)goHome();
   else App.closeApp();
 }
 for(const b of document.querySelectorAll('.back'))b.onclick=back;
@@ -507,14 +511,42 @@ function resume(){
   }
   if(!books.size)box.append(text('p','Здесь появятся открытые тобой произведения.','note'));
   for(const {t,snap} of [...books.values()].sort((a,b)=>b.time-a.time)){
-    const button=action('',()=>{
-      goHome();chosen=t;$('query').value=t.title;syncClear();$('search').requestSubmit();
-    },'savedRow');
+    const button=action('',()=>searchStory(t),'savedRow');
     const label=text('span',catalogueTitle(t).title);const facts=metaLine({...t,...profileFor(t)});if(facts)label.append(text('small',facts,'publication'));label.append(text('small',snap?snap.s+' · '+snap.label:'Открыта карточка','savedCount'));
     button.append(titleThumbnail(savedTitles[savedIndex(t)]||t,historyThumbObserver),label);box.append(button);
   }
 }
-$('historyToggle').onclick=()=>{resume();show('history');};
+function openHistory(){resume();show('history');}
+$('historyToggle').onclick=$('homeHistory').onclick=openHistory;
+const homeThumbObserver=thumbnailObserver();
+function renderHomeReading(){
+  const area=$('homeRecent');
+  homeThumbObserver.disconnect();
+  const recent=library.filter(row=>row?.snap?.title&&row.snap.c)
+    .sort((a,b)=>(b.time||0)-(a.time||0)).slice(0,4);
+  if(!recent.length){
+    area.replaceChildren(text('p','Здесь появятся главы, которые ты начнёшь читать.','homeReadingEmpty'));
+    return;
+  }
+  const cards=recent.map(({snap,key})=>{
+    const title=viewed.find(row=>row.key===snap.seriesKey||row.key===key)||snap;
+    const resume=action('',()=>readingSource(snap)?resumeAt(snap,'home'):searchStory(title),'homeReadingCard');
+    const label=text('span','','homeReadingText');
+    label.append(text('strong',catalogueTitle(title).title));
+    const position=[snap.label||'Глава '+(snap.n??'?')];
+    if(!snap.web&&Number.isInteger(snap.page))position.push('Страница '+(snap.page+1));
+    label.append(text('span',position.join(' · '),'homeReadingPosition'));
+    resume.append(titleThumbnail(savedTitles[savedIndex(title)]||title,homeThumbObserver),label,text('span','›','homeReadingArrow'));
+    resume.lastElementChild.setAttribute('aria-hidden','true');
+    return resume;
+  });
+  area.replaceChildren(...cards);
+}
+function searchStory(t,fromRecommendations=false){
+  goHome(fromRecommendations);
+  chosen={...t,names:strings([t.names,titles(knownTitle(t.title)||t)])};
+  $('query').value=t.title;syncClear();$('search').requestSubmit();
+}
 function goHome(fromRecommendations=false){
   recommendationScroll=fromRecommendations===true?scrollY:null;
   $('backToRecommendations').hidden=recommendationScroll===null;
@@ -997,6 +1029,7 @@ function siteClosed(){
   const retry=returnFromSite;
   returnFromSite=null;
   if(retry)retry();
+  if(screen==='home'&&!$('welcome').hidden)renderHomeReading();
 }
 function accessButton(s,t,c,gate,retry){
   const page=c&&s===re?'https://recomics.org/manga/'+enc(t.id)+'/'+enc(c.id)+'?page=1':
@@ -1419,13 +1452,20 @@ function renderGuide(){
     makeStoryCard(box,t,posters[box.childElementCount].cloneNode(true));
   }
 }
+function renderHomePicks(){
+  const posters=$('guidePosters').content.children;
+  $('homePicks').replaceChildren(...starterTitles.slice(0,4).map((story,index)=>{
+    const title=catalogueTitle(story);
+    const pick=action('',()=>searchStory(title),'homePick');
+    const image=posters[index].cloneNode(true);
+    image.loading='lazy';
+    pick.append(image,text('strong',title.title));
+    return pick;
+  }));
+}
 function makeStoryCard(box,raw,image){
     const t=catalogueTitle(raw);
-    const open=()=>{
-      goHome(screen==='recommend'&&box===$('recList'));
-      chosen={...t,names:strings([t.names,titles(knownTitle(t.title)||t)])};
-      $('query').value=t.title;syncClear();$('search').requestSubmit();
-    };
+    const open=()=>searchStory(t,screen==='recommend'&&box===$('recList'));
     const card=text('article','','guideCard');
     const cover=action('',open,'guideCover');
     cover.append(image);
@@ -1657,7 +1697,7 @@ function otherEdition(c){
   });
   panel.append(find);return panel;
 }
-const tourSteps=[['menuToggle','Это меню'],['search','Это поиск'],['welcome','Как пользоваться МангаЛентой'],['support','Здесь можно поддержать приложение']];
+const tourSteps=[['menuToggle','Это меню'],['search','Это поиск'],['homeCollectionsHeading','Здесь можно выбрать, что почитать'],['support','Здесь можно поддержать приложение']];
 let tourIndex=-1;
 function positionTour(){
   if(tourIndex<0)return;
@@ -1673,7 +1713,7 @@ function advanceTour(){
   }
   const [target,label]=tourSteps[tourIndex];
   $(target).scrollIntoView({block:'nearest',behavior:'instant'});
-  $('tourLabel').textContent=label;$('tourCount').textContent=(tourIndex+1)+' / 4';
+  $('tourLabel').textContent=label;$('tourCount').textContent=(tourIndex+1)+' / '+tourSteps.length;
   $('walkthrough').classList.toggle('firstStep',tourIndex===0);positionTour();
 }
 if(!localStorage.getItem('menuTourV1')&&!['readingHistory','savedTitles','theme','sourcePins','bookmark'].some(key=>localStorage.getItem(key)!==null)){
@@ -1976,3 +2016,7 @@ $('releaseUpdate').onclick=()=>{
 };
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)checkRelease();});
 setTimeout(checkRelease,1200);
+for(const link of document.querySelectorAll('[data-home-link]'))link.onclick=()=>$(link.dataset.homeLink).click();
+renderHomeReading();
+renderHomePicks();
+if(tourIndex>=0)positionTour();

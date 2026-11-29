@@ -30,13 +30,34 @@ button.brand{background:transparent;padding:0;text-align:left;white-space:nowrap
 #chapterBar .chapterList{flex:1;display:grid;place-content:center;gap:2px;background:var(--pill);color:var(--accent);padding:5px 8px;line-height:1.15}
 .chapterList span{font-size:13px}
 
-#welcome{margin:32px 0 0}
-#welcome h2{font-size:24px;letter-spacing:-.6px}
-#welcome ol{margin:16px 0 0;padding-inline-start:1.7em}
-#welcome li{padding:0 0 0 5px;margin-bottom:14px;line-height:1.5;color:var(--muted)}
-#welcome li::marker{color:var(--accent);font-weight:700}
-#welcome strong{color:var(--ink)}
 #suggestions:not([hidden]) ~ #welcome{display:none}
+
+#welcome { display: grid; gap: 25px; margin: 22px 0 20px; }
+.homeSectionHeading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.homeSectionHeading h2 { margin: 0; font-size: clamp(19px, 4.8vw, 24px); letter-spacing: -.025em; }
+.homeLink { flex: none; color: var(--accent); background: transparent; padding-inline: 4px; font-size: 13px; }
+.homeLink span { margin-inline-start: 3px; }
+#homeRecent { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 255px), 1fr)); gap: 8px; margin-top: 7px; }
+.homeReadingEmpty { grid-column: 1 / -1; margin: 0; border: 1px solid var(--line); border-radius: 12px; padding: 13px; color: var(--muted); font-size: 14px; }
+.homeReadingCard {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; align-items: center;
+  padding: 8px 10px 8px 8px; border: 1px solid var(--line); background: var(--surface); text-align: start;
+}
+.homeReadingCard .savedThumb { width: 36px; height: 52px; }
+.homeReadingText { display: grid; min-width: 0; gap: 3px; line-height: 1.25; }
+.homeReadingText strong, .homeReadingPosition { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.homeReadingText strong { font-size: 14px; }
+.homeReadingPosition { color: var(--muted); font-size: 12px; }
+.homeReadingArrow { font-size: 19px; color: var(--accent); }
+.homeCollectionsLinks { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 12px; }
+.homeCollectionsLinks button { background: var(--pill); padding-inline: 11px; color: var(--accent); font-size: 13px; font-weight: 600; }
+#homePicks { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 9px; }
+.homePick { display: grid; align-content: start; gap: 6px; min-width: 0; padding: 0 0 4px; background: transparent; text-align: start; }
+.homePick img { display: block; width: 100%; height: auto; aspect-ratio: 2 / 3; object-fit: cover; border-radius: 9px; background: var(--soft); }
+.homePick strong {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  overflow: hidden; font-size: clamp(11px, 2.6vw, 14px); line-height: 1.25; overflow-wrap: anywhere;
+}
 
 .card{position:relative}.card>b{display:inline-flex;align-items:center;min-height:36px;padding-right:44px}
 .card .sourcePin{position:absolute;right:8px;top:6px;width:44px;height:44px;background:transparent;color:var(--muted);font-size:24px;padding:0}
@@ -72,9 +93,8 @@ button.brand{background:transparent;padding:0;text-align:left;white-space:nowrap
 @keyframes appearResult{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:translateY(0)}}
 @media(prefers-reduced-motion:no-preference){#suggestions .item,#results .card{animation:appearResult .16s ease-out}}
 
-#home header{margin-bottom:14px}#home:has(#welcome:not([hidden])){height:100dvh;min-height:0;padding-block:9px 5px}
+#home header{margin-bottom:14px}#home:has(#welcome:not([hidden])){padding-block:9px 5px}
 #home header,#search,#support{flex-shrink:0}
-#welcome{margin-top:18px;min-height:0;overflow-y:auto}#welcome ol{margin-top:9px}#welcome li{margin-bottom:8px;line-height:1.38}
 #support{min-height:44px}#menuPanel button{display:grid;grid-template-columns:22px 1fr;align-items:center;gap:10px;font:500 15px/1.25 Roboto,"Segoe UI",sans-serif}
 #menuPanel button>span:first-child{width:22px;text-align:center;font-size:20px;line-height:1}
 #savedList{display:grid}#savedList .savedRow{background:transparent;border-radius:0;text-align:left;padding:9px 2px;gap:14px;font-weight:550}
