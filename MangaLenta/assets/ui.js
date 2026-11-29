@@ -1102,6 +1102,8 @@ function titleName(t){return t.shownTitle||knownTitle(t.title)?.title||t.title;}
 function renderChapters(s,t,rows){
   $('name').textContent=titleName(t);
   bindSave($('saveDetails'),{title:titleName(t),names:strings([titleName(t),titles(t)])});
+  // из «Продолжить» и истории карточки тайтла (описание, источники, похожее, связанные) раньше было не достать
+  $('openCard').onclick=()=>searchStory({title:titleName(t),names:strings([titleName(t),titles(t)])});
   $('source').textContent=s.name+(normalizeTitle(titleName(t))!==normalizeTitle(t.title)?' · «'+t.title+'»':'')+' · Глав в списке: '+rows.length;$('chapters').replaceChildren();
   if(!rows.length)$('chapters').append(text('p','Главы не найдены','note'));
   for(const [i,c] of rows.entries()){const b=action((c.v?'Том '+c.v+' · ':'')+c.label,()=>start(i));b.dataset.chapterIndex=i;$('chapters').append(b);}

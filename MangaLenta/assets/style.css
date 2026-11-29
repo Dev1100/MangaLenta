@@ -401,7 +401,7 @@ button[aria-busy=true]{opacity:.6}
 /* открытая клавиатура на Fold оставляет ~300px: компактные подсказки, чтобы влезало больше строк */
 @media (max-height: 420px) { #suggestions { padding: 6px 10px; } #suggestions .titleHint { min-height: 44px; padding-block: 4px; } #suggestions .titleHint .savedThumb, #suggestions .titleHint img { width: 26px; height: 36px; } #suggestions .titleHint .note { display: none; } }
 /* закладка на странице глав: раньше была только на карточке тайтла над источниками */
-#saveDetails{margin:0 0 12px;min-height:38px;padding:7px 15px;border-radius:999px;font-size:14px;font-weight:600}
+#saveDetails,#openCard{margin:0 6px 12px 0;min-height:38px;padding:7px 15px;border-radius:999px;font-size:14px;font-weight:600}
 #saveDetails[aria-pressed="true"]{color:var(--accent);background:var(--pill)}
 /* связанные тайтлы под карточкой (Shikimori /related): лента обложек */
 #relatedTitles{margin:16px 0 6px}
