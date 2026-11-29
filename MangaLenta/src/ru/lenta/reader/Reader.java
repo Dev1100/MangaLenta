@@ -79,7 +79,7 @@ public class Reader extends Activity {
                             public void close()throws IOException{try{super.close();}finally{c.disconnect();}}
                         });
                     }
-                    if(!p.matches("/(index\\.html|ui\\.js|sources\\.js|style\\.css)"))throw new IOException();
+                    if(!p.matches("/(index\\.html|ui\\.js|reader\\.js|sources\\.js|style\\.css|reader\\.css)"))throw new IOException();
                     return new WebResourceResponse(p.endsWith("js")?"application/javascript":p.endsWith("css")?"text/css":"text/html","utf-8",getAssets().open(p.substring(1)));
                 }catch(Exception ex){
                     String target=r.getUrl().getQueryParameter("u");
