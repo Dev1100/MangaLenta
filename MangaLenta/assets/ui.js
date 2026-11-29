@@ -393,7 +393,8 @@ async function overview(s,t,series=t.title){
   const firstTitle=overviewKey!==key;
   if(firstTitle){clearOverview();trackView(series,titles(t));}
   overviewKey=key;const token=overviewToken;
-  bindSave($('saveOverview'),{title:series,names:strings([titles(t),chosen?titles(chosen):[]])});$('series').textContent=series;$('overview').hidden=false;
+  bindSave($('saveOverview'),{title:series,names:strings([titles(t),chosen?titles(chosen):[]])});
+  { const story={title:series,names:strings([titles(t),chosen?titles(chosen):[]])};$('similarOverview').onclick=()=>openSimilar(story); }$('series').textContent=series;$('overview').hidden=false;
   const loadCover=async()=>{
     const img=$('poster');
     if(token!==overviewToken||coverBatch||!covers.size||!$('poster').hidden)return;
@@ -1836,6 +1837,23 @@ function resetCategoryFeed(){
 function clearCategories(){
   categoryChoices.clear();categoryOrders.clear();for(const b of $('categorySort').children)b.setAttribute('aria-pressed','false');for(const b of $('categoryTags').children)b.setAttribute('aria-pressed','false');
   $('categorySearch').disabled=true;resetCategoryFeed();
+}
+// «Похожее» с карточки тайтла: находим тайтл на Shikimori по названиям и сразу открываем подборку похожих;
+// не нашли точно — показываем варианты, как в «Что почитать»
+async function openSimilar(story){
+  show('recommend');clearCategories();$('recQuery').value=story.title;setRecMode('start');
+  $('recHints').replaceChildren();$('recList').replaceChildren();recNotice('Ищем похожее…');
+  const v=++recVersion,keys=new Set(titles(story).map(normalizeTitle));
+  // русское название на Shikimori часто другое («Система всемогущего дизайнера»), поэтому пробуем и английское
+  for(const name of titles(story).slice(0,4)){
+    try{
+      const rows=(await recApi('?search='+enc(name)+'&limit=20')).filter(comicKind);
+      if(v!==recVersion)return;
+      const hit=rows.find(r=>[r.russian,r.name].some(n=>n&&keys.has(normalizeTitle(n))));
+      if(hit){recommendFor(hit);$('recQuery').value=story.title;return;}
+    }catch{}
+  }
+  if(v===recVersion)searchRecommendations(true);
 }
 $('recToggle').onclick=()=>{show('recommend');clearCategories();$('recQuery').value='';searchRecommendations();};
 $('recQuery').oninput=()=>searchRecommendations();
