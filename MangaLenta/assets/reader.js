@@ -240,14 +240,27 @@ class ChapterReader {
           break;
         }
       }
+      // не у угла — лист подхватим в pointerMove, когда станет ясно, что это горизонтальный свайп
+      if (!pointer.turn) pointer.lazy = { y: event.clientY - rect.top, rect };
     }
     this.pointer = pointer;
   }
 
   pointerMove(event) {
-    if (!this.pointer?.turn || !event.isPrimary) return;
+    if (!this.pointer || !event.isPrimary) return;
     const pointer = this.pointer;
     const dx = event.clientX - pointer.x, dy = event.clientY - pointer.y;
+    if (!pointer.turn && pointer.lazy) {
+      if (Math.abs(dx) < 10 || Math.abs(dx) < 1.2 * Math.abs(dy)) return;
+      // свайп влево листает правую страницу за её внешний угол, вправо — левую
+      const direction = dx < 0 ? 1 : -1, target = this.neighbor(direction * (this.rtl ? -1 : 1));
+      const { y, rect } = pointer.lazy;
+      const leaf = this.pageLayout(this.index, rect), page = direction > 0 ? leaf.at(-1) : leaf[0];
+      pointer.lazy = null;
+      if (!target || !page?.height) return;
+      pointer.turn = this.makeTurn(target.first, direction, y < page.y + page.height / 2);
+    }
+    if (!pointer.turn) return;
     if (!this.turn && Math.hypot(dx, dy) < 6) return;
     const turn = this.turn = pointer.turn;
     const { corner, direction, leaf } = turn;
