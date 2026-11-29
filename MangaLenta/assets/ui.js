@@ -1181,11 +1181,15 @@ function changeReaderSettings(){
   }
   save();
 }
+let autoShapeChecked=false;
 function start(i,snap=null,opening=null){
   if(selected.s.siteReader||(selected.t.webReader&&!selected.tryInternal)){
     const {s,t,rows}=selected,c=rows[i];mark={s:s.name,id:t.id,title:t.title,c:c.id,n:c.n,v:c.v,label:c.label,page:0,fraction:0,seriesKey:snap?.seriesKey||overviewKey,total:rows.length,web:true};
     remember(mark);store('bookmark',JSON.stringify(mark));App.openSite(workingUrl(c.id));return;
   }
+  // Авторежим: манхва и маньхуа — лента, остальное — книга; форма страниц уточнит в appendChapter
+  const format=publication(null,selected.t.format||profileFor(selected.t).format||knownTitle(selected.t.title)?.format).format;
+  chapterReader.setAuto(format==='манхва'||format==='маньхуа'?'scroll':'book');chapterReader.readSettings();autoShapeChecked=false;
   cancelWarm();session++;next=i;busy=false;blocked=false;show('reader');$('strip').replaceChildren();chapterReader.reset();
   setCurrent(i);
   $('reading').textContent=titleName(selected.t);$('more').hidden=false;return appendChapter(snap,opening);
@@ -1295,6 +1299,10 @@ async function appendChapter(snap=null,opening=null){
         box.replaceChildren(img);img.onload=()=>{
           box.classList.add('loaded');
           if(img.naturalWidth>img.naturalHeight)box.classList.add('widePage');
+          // Вебтун режут на длинные полосы: в «Авто» такая глава читается лентой, даже если формат неизвестен
+          if(!autoShapeChecked&&token===session&&chapterReader.settings.mode==='auto'&&img.naturalHeight>img.naturalWidth*2.2){
+            autoShapeChecked=true;if(chapterReader.setAuto('scroll')&&screen==='reader')changeReaderSettings();
+          }
           if(chapterReader.current?.dataset.i===box.dataset.i)chapterReader.imageChanged();
           if(snap&&i===first&&token===session){
             if(opening?.report){

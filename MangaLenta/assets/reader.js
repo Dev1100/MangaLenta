@@ -60,7 +60,15 @@ class ChapterReader {
     }).observe(this.root);
   }
 
-  get active() { return this.settings.mode === 'book'; }
+  // «Авто»: книга для манги, лента для манхвы/маньхуа и для глав из длинных полос (решает ui.js через setAuto)
+  get active() { return this.settings.mode === 'book' || (this.settings.mode === 'auto' && this.auto !== 'scroll'); }
+  setAuto(mode) {
+    const changed = this.auto !== mode;
+    this.auto = mode;
+    const option = this.form.querySelector('select[name=mode] option[value=auto]');
+    if (option) option.textContent = 'Авто · ' + (mode === 'scroll' ? 'лента' : 'книга');
+    return changed;
+  }
   get rtl() { return this.settings.direction === 'rtl'; }
   get current() { return this.pages[this.index]; }
 
