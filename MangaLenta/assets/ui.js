@@ -383,6 +383,7 @@ function prepareTitlePanel(){
   $('titleContent').inert=true;panelTimer=setTimeout(revealTitlePanel,1150);
 }
 function clearOverview(){
+  $('relatedTitles').hidden=true;$('relatedTitles').replaceChildren();
   delete $('seriesMeta').dataset.year;delete $('seriesMeta').dataset.format;setSeriesMeta({});setDescriptionExpanded(false);$('storyToggle').hidden=true;catalogueTask=null;$('storyFull').textContent='';$('storyFull').hidden=$('storyTeaser').hidden=true;$('rating').textContent='';$('poster').onload=$('poster').onerror=null;
   bestCoverScore=-1;testedCovers.clear();$('savedContinue').hidden=true;$('rating').hidden=true;overviewKey='';overviewToken++;coverBatch=0;clearTimeout(coverTimer);covers.clear();$('overview').hidden=true;$('poster').hidden=true;
   $('poster').removeAttribute('src');
@@ -394,7 +395,7 @@ async function overview(s,t,series=t.title){
   if(firstTitle){clearOverview();trackView(series,titles(t));}
   overviewKey=key;const token=overviewToken;
   bindSave($('saveOverview'),{title:series,names:strings([titles(t),chosen?titles(chosen):[]])});
-  { const story={title:series,names:strings([titles(t),chosen?titles(chosen):[]])};$('similarOverview').onclick=()=>openSimilar(story); }$('series').textContent=series;$('overview').hidden=false;
+  { const story={title:series,names:strings([titles(t),chosen?titles(chosen):[]])};$('similarOverview').onclick=()=>openSimilar(story);if(firstTitle)loadRelated(story,token); }$('series').textContent=series;$('overview').hidden=false;
   const loadCover=async()=>{
     const img=$('poster');
     if(token!==overviewToken||coverBatch||!covers.size||!$('poster').hidden)return;
@@ -1840,20 +1841,52 @@ function clearCategories(){
 }
 // «Похожее» с карточки тайтла: находим тайтл на Shikimori по названиям и сразу открываем подборку похожих;
 // не нашли точно — показываем варианты, как в «Что почитать»
+// Тайтл на Shikimori по всем его названиям: русское там часто другое («Система всемогущего дизайнера»)
+const shikiHits=new Map();
+function findShiki(story){
+  const key=normalizeTitle(story.title);
+  if(!shikiHits.has(key))shikiHits.set(key,(async()=>{
+    const keys=new Set(titles(story).map(normalizeTitle));
+    for(const name of titles(story).slice(0,4)){
+      const rows=(await recApi('?search='+enc(name)+'&limit=20')).filter(comicKind);
+      const hit=rows.find(r=>[r.russian,r.name].some(n=>n&&keys.has(normalizeTitle(n))));
+      if(hit)return hit;
+    }
+    return null;
+  })().catch(()=>{shikiHits.delete(key);return null;}));
+  return shikiHits.get(key);
+}
 async function openSimilar(story){
   show('recommend');clearCategories();$('recQuery').value=story.title;setRecMode('start');
   $('recHints').replaceChildren();$('recList').replaceChildren();recNotice('Ищем похожее…');
-  const v=++recVersion,keys=new Set(titles(story).map(normalizeTitle));
-  // русское название на Shikimori часто другое («Система всемогущего дизайнера»), поэтому пробуем и английское
-  for(const name of titles(story).slice(0,4)){
-    try{
-      const rows=(await recApi('?search='+enc(name)+'&limit=20')).filter(comicKind);
-      if(v!==recVersion)return;
-      const hit=rows.find(r=>[r.russian,r.name].some(n=>n&&keys.has(normalizeTitle(n))));
-      if(hit){recommendFor(hit);$('recQuery').value=story.title;return;}
-    }catch{}
-  }
-  if(v===recVersion)searchRecommendations(true);
+  const v=++recVersion,hit=await findShiki(story);
+  if(v!==recVersion)return;
+  if(hit){recommendFor(hit);$('recQuery').value=story.title;}else searchRecommendations(true);
+}
+// «Связанные» под карточкой тайтла: только то, что читается в приложении (без аниме и ранобэ)
+const relationOrder=['prequel','sequel','side_story','spin_off','alternative_version','alternative_setting','parent_story','summary','full_story','other'];
+async function loadRelated(story,token){
+  try{
+    const hit=await findShiki(story);if(!hit||token!==overviewToken)return;
+    const rows=(await recApi('/'+hit.id+'/related')).filter(r=>r.manga&&comicKind(r.manga));
+    if(token!==overviewToken||!rows.length)return;
+    const rank=r=>relationOrder.indexOf(String(r.relation).toLowerCase().replace(/[\s-]+/g,'_'))+1||99; // API: «Side Story», «Spin-off»
+    rows.sort((a,b)=>rank(a)-rank(b));
+    const box=$('relatedTitles'),row=text('div','','relatedRow');box.replaceChildren(text('h2','Связанные'),row);
+    for(const r of rows.slice(0,12)){
+      const t={title:recTitle(r.manga),names:[r.manga.name]};
+      const card=action('',()=>searchStory(t),'relatedCard');
+      const cover=r.manga.image?.preview&&!/missing/.test(r.manga.image.preview)?new Image():text('span',t.title.slice(0,1),'missingCover');
+      if(cover instanceof Image){cover.alt='';cover.loading='lazy';cover.src=hintImageUrl(r.manga.image.original||r.manga.image.preview,recHost);
+        cover.onerror=()=>cover.replaceWith(text('span',t.title.slice(0,1),'missingCover'));}
+      // «Клинок, рассекающий демонов: Гайдэн» → «Гайдэн»: общее начало обрезалось бы и скрывало разницу
+      const head=story.title.toLocaleLowerCase('ru'),own=t.title.toLocaleLowerCase('ru').startsWith(head)?t.title.slice(story.title.length).replace(/^[\s:.,—–-]+/,''):'';
+      card.append(cover,text('small',r.relation_russian||'Связано'),text('span',own||t.title));
+      card.setAttribute('aria-label',(r.relation_russian||'Связано')+' · '+t.title);
+      row.append(card);
+    }
+    box.hidden=false;
+  }catch{}
 }
 $('recToggle').onclick=()=>{show('recommend');clearCategories();$('recQuery').value='';searchRecommendations();};
 $('recQuery').oninput=()=>searchRecommendations();

@@ -403,3 +403,12 @@ button[aria-busy=true]{opacity:.6}
 /* закладка на странице глав: раньше была только на карточке тайтла над источниками */
 #saveDetails{margin:0 0 12px;min-height:38px;padding:7px 15px;border-radius:999px;font-size:14px;font-weight:600}
 #saveDetails[aria-pressed="true"]{color:var(--accent);background:var(--pill)}
+/* связанные тайтлы под карточкой (Shikimori /related): лента обложек */
+#relatedTitles{margin:16px 0 6px}
+#relatedTitles h2{margin:0 0 8px;font-size:15px;color:var(--muted);font-weight:600}
+.relatedRow{display:flex;gap:10px;overflow-x:auto;padding-bottom:6px;scroll-snap-type:x proximity;scrollbar-width:none}
+.relatedCard{flex:0 0 104px;display:grid;align-content:start;gap:3px;padding:0;background:transparent;text-align:left;scroll-snap-align:start}
+.relatedCard img,.relatedCard .missingCover{width:104px;height:150px;border-radius:10px;object-fit:cover;background:var(--soft)}
+.relatedCard .missingCover{display:grid;place-items:center;font:30px Georgia,serif;color:var(--muted)}
+.relatedCard small{color:var(--accent);font-size:11.5px;margin-top:3px}
+.relatedCard span:last-child{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font-size:13px;line-height:1.25}
