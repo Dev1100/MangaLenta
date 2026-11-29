@@ -34,10 +34,13 @@ function reply(id,body,url,error){
 }
 const mirrorOrigins=[
   ['https://desu.uno','https://desu.me'],
-  ['https://readmanga.live','https://readmanga.me'],
+  // readmanga.live/.me с ноября 2026 не отвечают; 3.readmanga.ru — рабочее зеркало (поиск и главы проверены)
+  ['https://readmanga.live','https://3.readmanga.ru','https://readmanga.me'],
   ['https://api.cdnlibs.org','https://api.lib.social']
 ];
-const activeOrigins=new Map();
+// Рабочее зеркало помним между запусками: иначе первый запрос каждый раз ждёт таймаута мёртвого основного домена
+const activeOrigins=new Map((()=>{try{const v=JSON.parse(localStorage.getItem('activeOrigins')||'[]');return Array.isArray(v)?v.filter(p=>mirrorOrigins.some(g=>g[0]===p[0]&&g.includes(p[1]))):[];}catch{return [];}})());
+function rememberOrigin(primary,host){if(host)activeOrigins.set(primary,host);else activeOrigins.delete(primary);try{localStorage.setItem('activeOrigins',JSON.stringify([...activeOrigins]));}catch{}}
 function onOrigin(url,origin){const u=new URL(url);return origin+u.pathname+u.search+u.hash;}
 function usesGroupReader(name){return name==='ReadManga';}
 function workingUrl(url){
@@ -59,16 +62,16 @@ async function request(url,ref='',site=''){
       if(primary==='https://readmanga.live'&&/^\s*NOT FOUND(?: IN THE ADDRESS)?\s*$/i.test(response.body))throw Error('IOException: зеркало не вернуло страницу');
       response.finalUrl=response.url;
       if(response.url&&group.includes(new URL(response.url).origin))response.url=onOrigin(response.url,primary);
-      activeOrigins.set(primary,host);return response;
+      rememberOrigin(primary,host);return response;
     }catch(e){
       const transient=/UnknownHost|ConnectException|Socket(?:Timeout)?Exception|IOException|Timeout|SSL|Время ожидания|HTTP (?:408|500|502|503|504)\b/i.test(e.message);
-      if(e.access){activeOrigins.set(primary,host);throw e;}
+      if(e.access){rememberOrigin(primary,host);throw e;}
       if(primary==='https://readmanga.live'&&host!==attempts.at(-1)&&/HTTP 404/.test(e.message)&&new URL(url).pathname.startsWith('/search/')){last=e;continue;}
       if((/HTTP \d{3}/.test(e.message)&&!/HTTP (?:408|500|502|503|504)\b/.test(e.message))||!transient)throw e;
       last=e;
     }
   }
-  activeOrigins.delete(primary);
+  rememberOrigin(primary,null);
   throw Object.assign(Error('Не удалось подключиться: '+attempts.map(x=>new URL(x).hostname).join(', ')),{mirrorsDown:true,cause:last});
 }
 function fetchOne(url,ref='',site=''){
@@ -141,7 +144,10 @@ async function json(url,ref='',site=''){
   return data;
 }
 function chapter(id,n,v='',label=''){
-  return {id:String(id),n:n==null?'':String(n),v:v==null?'':String(v),label:label||('Глава '+(n??'без номера'))};
+  // Сайты кладут в текст ссылки «Читать <название> - Том 1. Глава 1», а том мы и так пишем отдельно («Том 1 · …»)
+  let name=String(label||'').trim().replace(/^читать\s.*?\s[-–—]\s+(?=(?:том|глава)\s)/i,'');
+  if(v!=null&&v!=='')name=name.replace(new RegExp('^том\\s*'+String(v).replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'(?![\\d.,]*\\d)\\s*[.,:·-]?\\s*','i'),'');
+  return {id:String(id),n:n==null?'':String(n),v:v==null?'':String(v),label:name||('Глава '+(n??'без номера'))};
 }
 function ordered(a){
   const coll=new Intl.Collator('ru',{numeric:true});
@@ -184,7 +190,7 @@ const re={name:'ReManga',ref:'https://remanga.org/',
     let all=[],seen=new Set();
     for(let page=1;page<=250;page++){let r=await json(remAPI+'/titles/chapters/?branch_id='+branch.id+'&ordering=index&count=100&page='+page,this.ref);
       let rows=r.content??r.results??r.data;if(!Array.isArray(rows))throw Error('Не распознан список');
-      const fresh=rows.filter(x=>!seen.has(x.id));for(const x of fresh){seen.add(x.id);all.push(chapter(x.id,x.chapter,x.tome));}
+      const fresh=rows.filter(x=>!seen.has(x.id));for(const x of fresh){seen.add(x.id);all.push(chapter(x.id,x.chapter,x.tome,x.is_paid?'Глава '+x.chapter+' · платная':''));}
       if(!fresh.length||!rows.length||r.props?.next===null||rows.length<100)break;
     }return cleanChapters(all);
   },
@@ -197,6 +203,8 @@ const re={name:'ReManga',ref:'https://remanga.org/',
       const d=r.content??r.results??r.data??r;
       const urls=Array.isArray(d.pages)?d.pages.flat(Infinity).map(x=>abs(typeof x==='string'?x:x?.link||x?.url,this.ref)).filter(Boolean):[];
       if(urls.length)return urls;
+      // Платная глава приходит без страниц; раньше шли на старый API и показывали «HTTP 404»
+      if(d.is_paid)throw Error('Глава платная на ReManga');
     }
     throw Error('Страницы главы не найдены');
   }
@@ -314,7 +322,7 @@ function group(name,ref){
   source.search=async q=>{
     try{
       const r=await json(ref+'/search/suggestion?query='+enc(q),ref);
-      const allowed=new Set([new URL(ref).hostname,...(name==='ReadManga'?['readmanga.me','a.zazaza.me']:[])]);
+      const allowed=new Set([new URL(ref).hostname,...(name==='ReadManga'?['readmanga.me','3.readmanga.ru','a.zazaza.me']:[])]);
       return r.suggestions.filter(x=>x.link&&x.value&&!excludedFormat(x)&&!excludedTitle(x.value)).map(x=>({id:abs(x.link,ref),title:x.value,names:x.names||[]}))
         .filter(t=>t.id&&allowed.has(new URL(t.id).hostname)&&/^\/[^/]+\/?$/.test(new URL(t.id).pathname));
     }catch(e){if(e.mirrorsDown||e.sourceUnavailable||e.access)throw e;return searchHtml(q);}
