@@ -58,6 +58,96 @@ button.brand{background:transparent;padding:0;text-align:left;white-space:nowrap
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
   overflow: hidden; font-size: clamp(11px, 2.6vw, 14px); line-height: 1.25; overflow-wrap: anywhere;
 }
+#homeTrophy { margin-top: 4px; }
+#trophy { max-width: 920px; }
+.trophyHeading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 16px; margin: 15px 0 12px; }
+.trophyHeading h1 { margin: 0; font-family: Georgia, serif; font-size: clamp(32px,6vw,50px); font-weight: 500; letter-spacing: -.045em; }
+.trophyHeading h1 small { margin-left: 6px; color: var(--muted); font-size: .45em; letter-spacing: .1em; }
+#trophyCount { color: var(--muted); font-size: 14px; font-variant-numeric: tabular-nums; }
+#trophyFilters { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
+.trophyFilter { border: 1px solid var(--line); background: var(--surface); padding: 6px 12px; font-size: 13px; }
+.trophyFilter[aria-pressed="true"] { color: var(--accent); background: var(--pill); border-color: var(--accent); }
+#trophyRoom {
+  position: relative; overflow: hidden; border-radius: 18px; padding: 18px 12px 8px; color: #f3e9da;
+  background: radial-gradient(120% 70% at 50% 0, #3b342f 0, #201c1a 62%, #171413 100%);
+  box-shadow: 0 18px 34px #0006, inset 0 1px 0 #ffffff12;
+}
+/* выбранная книга: объёмная, обложкой к зрителю */
+.trophyFeature { display: grid; grid-template-columns: auto minmax(0,1fr); align-items: center; gap: 18px; padding: 6px 8px 30px 14px; perspective: 800px; }
+.trophyInfo h2 { margin: 0 0 6px; font: 500 clamp(20px,5vw,30px)/1.1 Georgia, serif; letter-spacing: -.02em; overflow-wrap: anywhere; }
+.trophyFacts { margin: 0 0 14px; color: #c9b9a4; font-size: 13px; line-height: 1.35; }
+.trophyActions { display: flex; flex-wrap: wrap; gap: 8px; }
+.trophyPrimary, .trophySecondary { min-height: 40px; padding: 8px 16px; border-radius: 999px; font-size: 14px; font-weight: 600; }
+.trophyPrimary { color: #2b1d12; background: #efc98f; }
+.trophySecondary { color: #f3e9da; background: #ffffff14; border: 1px solid #ffffff2a; }
+.trophyVolume {
+  --book-depth: 22px; --half: calc(var(--book-depth) / 2); --turn: 26deg;
+  position: relative; display: block; width: clamp(108px, 27vw, 176px); aspect-ratio: 2 / 3;
+  transform-style: preserve-3d; transform: rotateX(8deg) rotateY(var(--turn));
+  animation: bookIn .6s cubic-bezier(.2,.8,.3,1.15) both;
+}
+.trophyVolume.rtl { --turn: -26deg; }
+@keyframes bookIn { from { transform: translateY(46px) rotateX(8deg) rotateY(calc(var(--turn) * 3.2)); opacity: 0; } }
+.trophyVolume > span { position: absolute; inset: 0; display: block; }
+.bookCover { transform: translateZ(var(--half)); border-radius: 1px 4px 4px 1px; overflow: hidden; background: #3b2a22; }
+.rtl > .bookCover { border-radius: 4px 1px 1px 4px; }
+.bookCover::after {
+  content: ''; position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(90deg,#0009 0,#0000 3%,#ffffff3a 4.5%,#0000 7%,#0000 70%,#ffffff1c 85%,#0000), linear-gradient(160deg,#ffffff2e,#0000 38%);
+}
+.rtl > .bookCover::after { transform: scaleX(-1); }
+.trophyVolume .savedThumb, .spineArt .savedThumb { display: grid; place-items: center; width: 100%; height: 100%; color: #fff1d4; background: linear-gradient(125deg,#d3a061,#6c4937 90%); font: 33px Georgia,serif; }
+.trophyVolume img, .spineArt img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.bookBack { transform: translateZ(calc(var(--half) * -1)); background: #24170f; box-shadow: 18px 22px 26px #000d; }
+.rtl > .bookBack { box-shadow: -18px 22px 26px #000d; }
+.trophyVolume > .bookSpine {
+  inset: 0 auto 0 calc(var(--half) * -1); width: var(--book-depth); transform: rotateY(-90deg);
+  display: grid; place-items: center; overflow: hidden;
+  background: linear-gradient(90deg,#0007,#ffffff1f 30%,#0000 55%,#0006), linear-gradient(#5b2f22,#3a1c14);
+}
+.rtl > .bookSpine { inset: 0 auto 0 calc(100% - var(--half)); transform: rotateY(90deg); }
+.bookSpine b { writing-mode: vertical-rl; max-height: 88%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 10px/1 Georgia, serif; color: #f1cf8f; }
+.trophyVolume > .bookPages {
+  inset: 3px auto 3px calc(100% - var(--half) - 3px); width: var(--book-depth); transform: rotateY(90deg);
+  background: linear-gradient(90deg,#0004,#0000 20%,#0000 80%,#0003), repeating-linear-gradient(90deg,#f6ebd4 0 1.5px,#cdb995 1.5px 2.5px);
+}
+.rtl > .bookPages { inset: 3px auto 3px calc(var(--half) * -1 + 3px); transform: rotateY(-90deg); }
+.trophyVolume > .bookTop {
+  inset: calc(var(--half) * -1 + 3px) 3px auto 3px; height: var(--book-depth); transform: rotateX(90deg);
+  background: linear-gradient(#0003,#0000 25%,#0000 75%,#0003), repeating-linear-gradient(#fbf2df 0 1.5px,#d6c4a2 1.5px 2.5px);
+}
+/* полки с корешками */
+.shelfRow { position: relative; display: flex; align-items: flex-end; gap: 2px; margin: 0 0 34px; padding: 0 14px; list-style: none; min-height: 60px; }
+.shelfRow::after {
+  content: ''; position: absolute; left: 2px; right: 2px; bottom: -13px; height: 13px; border-radius: 2px; pointer-events: none;
+  background: linear-gradient(#8a7564 0 2px,#5a493d 2px 4px,#3a2e26 4px,#2a211c);
+  box-shadow: 0 16px 18px -8px #000e, 0 3px 0 -1px #0006;
+}
+.shelfRow li { display: flex; }
+.spine {
+  position: relative; display: grid; width: var(--w); height: var(--h); min-width: 0; padding: 0; overflow: hidden;
+  border-radius: 3px 3px 1px 1px; color: #fff; background: hsl(var(--hue) 32% 30%);
+  box-shadow: 1px 0 0 #0009, 0 -1px 0 #0005; transform-origin: bottom; transition: transform .25s cubic-bezier(.2,.8,.3,1.3);
+}
+.spineArt { position: absolute; inset: 0; }
+.spineArt img, .spineArt .savedThumb { object-position: 8% 50%; transform: scaleX(1.25); transform-origin: left; filter: saturate(1.2) brightness(.8); font-size: 0; }
+.spine::before {
+  content: ''; position: absolute; inset: 0; z-index: 1; pointer-events: none;
+  background: linear-gradient(90deg,#0008,#ffffff26 28%,#ffffff08 50%,#0000 62%,#0009),
+    linear-gradient(#0000 0 10px,#ffffff40 10px 12px,#0000 12px calc(100% - 30px),#0005 calc(100% - 30px));
+}
+.spine b {
+  position: relative; z-index: 2; place-self: center; max-height: calc(100% - 52px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  writing-mode: vertical-rl; font-size: 11.5px; font-weight: 700; letter-spacing: .02em; text-shadow: 0 1px 2px #000c;
+}
+.spine i { position: absolute; z-index: 2; left: 0; right: 0; bottom: 8px; font: normal 700 9.5px/1 system-ui, sans-serif; color: #f1cf8f; text-align: center; }
+.spine[aria-pressed="true"] { transform: translateY(-14px); box-shadow: 1px 0 0 #0009, 0 0 0 2px #efc98f; }
+.spine:active { transform: translateY(-8px) scale(.98); }
+.spine:focus-visible { outline: 2px solid #efc98f; outline-offset: 2px; }
+.trophyEmpty { display: grid; place-items: center; padding: 26px 16px 18px; text-align: center; }
+.trophyEmpty p { margin: 0 0 12px; max-width: 40ch; color: #d8c9b5; }
+.shelfEmpty { min-height: 24px; }
+@media (prefers-reduced-motion: reduce) { .trophyVolume { animation: none; } .spine { transition: none; } }
 
 .card{position:relative}.card>b{display:inline-flex;align-items:center;min-height:36px;padding-right:44px}
 .card .sourcePin{position:absolute;right:8px;top:6px;width:44px;height:44px;background:transparent;color:var(--muted);font-size:24px;padding:0}
@@ -308,3 +398,5 @@ button[aria-busy=true]{opacity:.6}
 #support{isolation:isolate}
 #support::after{z-index:-1;inset:3px 4px;border-radius:22px;background:radial-gradient(ellipse at center,rgba(248,127,164,.20),rgba(248,127,164,.08) 55%,transparent 76%);height:auto;filter:blur(5px);opacity:.5}
 @keyframes supportLight{to{opacity:.34}}
+/* открытая клавиатура на Fold оставляет ~300px: компактные подсказки, чтобы влезало больше строк */
+@media (max-height: 420px) { #suggestions { padding: 6px 10px; } #suggestions .titleHint { min-height: 44px; padding-block: 4px; } #suggestions .titleHint .savedThumb, #suggestions .titleHint img { width: 26px; height: 36px; } #suggestions .titleHint .note { display: none; } }

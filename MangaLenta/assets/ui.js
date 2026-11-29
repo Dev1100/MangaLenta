@@ -64,6 +64,24 @@ function ensureThumbnail(t){
   })().finally(()=>thumbnailJobs.delete(t));
   thumbnailJobs.set(t,job);return job;
 }
+function putOnShelf(t,shelf){
+  const i=savedIndex(t);
+  const format=t.format||profileFor(t).format||knownTitle(t.title)?.format;
+  if(i>=0){
+    const item=savedTitles[i];
+    if(shelf===completedShelf&&item.shelf!==shelf)item.completedAt=Date.now();
+    item.shelf=shelf;
+    if(format)item.format=format;
+  }
+  else{
+    const poster=titles(t).some(n=>normalizeTitle(n)===overviewKey)?$('poster').getAttribute('src'):null;
+    const item={title:t.title,names:titles(t),shelf,format,cover:(poster?.startsWith('/page?')?poster:null)||t.savedCover||null};
+    if(shelf===completedShelf)item.completedAt=Date.now();
+    savedTitles.unshift(item);
+    ensureThumbnail(item);
+  }
+  localStorage.setItem('savedTitles',JSON.stringify(savedTitles));
+}
 function bindSave(button,t){
   button.refresh=()=>bindSave(button,t);
   const active=savedIndex(t)>=0;
@@ -76,12 +94,7 @@ function bindSave(button,t){
     openInfo(i<0?'Добавить в закладки':'Группа закладки', body=>{
       for(const shelf of shelves){
         const choice=action(shelf,()=>{
-          if(i>=0)savedTitles[i].shelf=shelf;
-          else{
-            const poster=titles(t).some(n=>normalizeTitle(n)===overviewKey)?$('poster').getAttribute('src'):null;
-            const item={title:t.title,names:titles(t),shelf,cover:(poster?.startsWith('/page?')?poster:null)||t.savedCover||null};
-            savedTitles.unshift(item);ensureThumbnail(item);
-          }
+          putOnShelf(t,shelf);
           finish();
         },'shelfChoice');
         choice.setAttribute('aria-pressed',String(i>=0&&(savedTitles[i].shelf||shelves[0])===shelf));
@@ -130,7 +143,7 @@ function thumbnailObserver(){
   },{rootMargin:'180px'});
 }
 const savedThumbObserver=thumbnailObserver(),historyThumbObserver=thumbnailObserver();
-function titleThumbnail(t,observer){
+function titleThumbnail(t,observer,sharp){
   const thumb=text('span',t.title.slice(0,1),'savedThumb');
   thumb.setAttribute('aria-hidden','true');
   thumb.thumbObserver=observer;
@@ -138,12 +151,14 @@ function titleThumbnail(t,observer){
     const img=new Image();img.alt='';
     img.onload=()=>thumb.replaceChildren(img);
     if(t.cover?.startsWith('/page?'))img.src=t.cover;
+    if(sharp&&img.getAttribute('src')){img.onerror=()=>ensureThumbnail(t).then(url=>{if(url)img.src=url;});return;}
     ensureThumbnail(t).then(url=>{if(url&&img.getAttribute('src')!==url)img.src=url;});
   };
   observer.observe(thumb);
   return thumb;
 }
-const shelves=['Читаю','Буду читать','Дроп'];
+const completedShelf='Прочитано';
+const shelves=['Читаю','Буду читать',completedShelf,'Дроп'];
 let selectedShelf=shelves[0];
 function renderSaved(){
   const tabs=$('shelves');tabs.replaceChildren();
@@ -177,6 +192,97 @@ function renderSaved(){
   }
 }
 $('savedToggle').onclick=()=>{selectedShelf=shelves[0];renderSaved();show('saved');};
+const trophyFormats=new Map([
+  ['all','Все'],['манга','Манга'],['манхва','Манхва'],['маньхуа','Маньхуа'],['комикс','Комиксы'],['other','Другое']
+]);
+const trophyObserver=thumbnailObserver();
+let trophyFormat='all',trophyWidth=0,trophyPick=null;
+function trophyBookFormat(t){
+  return publication(null,t.format||profileFor(t).format||knownTitle(t.title)?.format).format||'other';
+}
+function titleHash(t){let h=0;for(const c of normalizeTitle(t.title))h=(h*31+c.codePointAt(0))>>>0;return h;}
+// Корешок: ширина от числа глав, высота чуть гуляет, цвет — из обложки (картинка под тонировкой)
+function trophySpine(book,selected){
+  const hash=titleHash(book),chapters=latestReading(book)?.total||0;
+  const spine=action('',()=>pickTrophy(book),'spine');spine.book=book;
+  spine.type='button';spine.setAttribute('aria-pressed',String(selected));
+  spine.setAttribute('aria-label',catalogueTitle(book).title);
+  spine.style.setProperty('--w',Math.round(chapters?Math.min(46,28+chapters/10):30+hash%9)+'px');
+  spine.style.setProperty('--h',(160+hash%22)+'px');
+  spine.style.setProperty('--hue',hash%360);
+  const art=text('span','','spineArt');art.append(titleThumbnail(book,trophyObserver,true));
+  spine.append(art,text('b',catalogueTitle(book).title));
+  if(chapters)spine.append(text('i',String(chapters)));
+  return spine;
+}
+// Выбранная книга — объёмная, обложкой к зрителю. Манга переплетена справа, остальное — слева
+function trophyFeature(book){
+  const box=text('section','','trophyFeature');box.setAttribute('aria-live','polite');
+  const volume=text('span','',trophyBookFormat(book)==='манга'?'trophyVolume rtl':'trophyVolume');
+  const snap=latestReading(book),chapters=snap?.total||0;
+  volume.style.setProperty('--book-depth',Math.round(Math.min(34,Math.max(16,12+chapters/8)))+'px');
+  const cover=text('span','','bookCover');cover.append(titleThumbnail(book,trophyObserver,true));
+  const spine=text('span','','bookSpine');spine.append(text('b',catalogueTitle(book).title));
+  volume.append(text('span','','bookBack'),text('span','','bookPages'),text('span','','bookTop'),spine,cover);
+  const info=text('div','','trophyInfo');
+  info.append(text('h2',catalogueTitle(book).title));
+  const format=trophyBookFormat(book),facts=format==='other'?[]:[trophyFormats.get(format)];
+  if(chapters)facts.push(chapters+' '+{one:'глава',few:'главы',many:'глав'}[new Intl.PluralRules('ru').select(chapters)]);
+  if(book.completedAt)facts.push('дочитано '+new Date(book.completedAt).toLocaleDateString('ru',{day:'numeric',month:'long',year:'numeric'}));
+  info.append(text('p',facts.join(' · '),'trophyFacts'));
+  const actions=text('div','','trophyActions');
+  if(snap&&readingSource(snap))actions.append(action('Перечитать',()=>resumeAt(snap,'trophy'),'trophyPrimary'));
+  actions.append(action('Главы',()=>searchStory(book),'trophySecondary'));
+  info.append(actions);
+  box.append(volume,info);
+  return box;
+}
+function pickTrophy(book){
+  trophyPick=book;
+  const room=$('trophyRoom'),feature=trophyFeature(book);
+  room.querySelector('.trophyFeature').replaceWith(feature);
+  for(const spine of room.querySelectorAll('.spine'))spine.setAttribute('aria-pressed',String(spine.book===book));
+  if(feature.getBoundingClientRect().top<0)feature.scrollIntoView({block:'start',behavior:'smooth'});
+}
+function renderTrophy(){
+  const room=$('trophyRoom');
+  trophyObserver.disconnect();
+  const completed=savedTitles.filter(t=>t.shelf===completedShelf).sort((a,b)=>(b.completedAt||0)-(a.completedAt||0));
+  const books=completed.filter(t=>trophyFormat==='all'||trophyBookFormat(t)===trophyFormat);
+  const count=completed.length;
+  $('trophyCount').textContent=count+' '+{one:'тайтл',few:'тайтла',many:'тайтлов'}[new Intl.PluralRules('ru').select(count)];
+  for(const filter of $('trophyFilters').children)filter.setAttribute('aria-pressed',String(filter.dataset.format===trophyFormat));
+  room.replaceChildren();
+  trophyWidth=room.clientWidth;
+  if(!books.length){
+    const empty=text('div','','trophyEmpty');
+    empty.append(text('p',count?'В этой категории пока пусто.':'Дочитай тайтл до конца — он встанет сюда корешком наружу.'));
+    empty.append(count?action('Все тайтлы',()=>{trophyFormat='all';renderTrophy();},'trophySecondary'):
+      action('Открыть историю',openHistory,'trophySecondary'));
+    room.append(empty,text('div','','shelfRow shelfEmpty'));
+    return;
+  }
+  if(!books.includes(trophyPick))trophyPick=books[0];
+  room.append(trophyFeature(trophyPick));
+  // раскладка по полкам: корешки разной ширины, переносим по сумме ширин
+  const usable=trophyWidth-28;let row=null,used=Infinity;
+  for(const book of books){
+    const spine=trophySpine(book,book===trophyPick),w=parseFloat(spine.style.getPropertyValue('--w'))+2;
+    if(used+w>usable){row=text('ul','','shelfRow');room.append(row);used=0;}
+    const slot=text('li','');slot.append(spine);row.append(slot);used+=w;
+  }
+}
+function openTrophy(){
+  if(!$('trophyFilters').children.length)for(const [key,label] of trophyFormats){
+    const filter=action(label,()=>{trophyFormat=key;renderTrophy();},'trophyFilter');
+    filter.dataset.format=key;$('trophyFilters').append(filter);
+  }
+  show('trophy');renderTrophy();
+}
+$('trophyToggle').onclick=$('homeTrophy').onclick=openTrophy;
+new ResizeObserver(()=>{
+  if(screen==='trophy'&&Math.abs(trophyWidth-$('trophyRoom').clientWidth)>8)renderTrophy();
+}).observe($('trophyRoom'));
 function syncClear(){$('clearQuery').hidden=!$('query').value.length;}
 $('clearQuery').onclick=()=>{goHome();$('query').focus();};
 let overviewKey='',overviewToken=0,currentIndex=0,coverTimer,coverBatch=0;
@@ -425,7 +531,7 @@ function show(id){
     $('saveOverview').refresh?.();
     if(!$('welcome').hidden)renderHomeReading();
   }
-  screen=id;for(const s of ['home','details','reader','history','saved','guide','recommend','top'])$(s).hidden=s!==id;
+  screen=id;for(const s of ['home','details','reader','history','saved','trophy','guide','recommend','top'])$(s).hidden=s!==id;
   scrollTo(0,0);
 }
 function back(){
@@ -435,7 +541,7 @@ function back(){
   if(!$('menuPanel').hidden){closeMenu(true);return;}
   if(screen==='reader'){save();session++;$('strip').replaceChildren();show('details');updateChapterList();}
   else if(screen==='details'){session++;show(detailsParent);if(detailsParent==='history')resume();}
-  else if(screen==='history'||screen==='saved'||screen==='guide'||screen==='recommend'||screen==='top'){show('home');}
+  else if(screen==='history'||screen==='saved'||screen==='trophy'||screen==='guide'||screen==='recommend'||screen==='top'){show('home');}
   else if(screen==='home'&&recommendationScroll!==null)returnToRecommendations();
   else if(screen==='home'&&$('welcome').hidden)goHome();
   else App.closeApp();
@@ -473,14 +579,14 @@ async function resumeAt(snap,parent){
       return exact>=0?exact:rows.findIndex(c=>snap.n!=null&&String(c.n)===String(snap.n)&&String(c.v||'')===String(snap.v||''));
     };
     if(pages){
-      selected={s,t,rows:[current],seriesKey:snap.seriesKey};renderChapters(s,t,[current]);const owner=selected;owner.pendingTotal=snap.total;
+      selected={s,t,rows:[current],seriesKey:snap.seriesKey,loadingChapterList:true};renderChapters(s,t,[current]);const owner=selected;owner.pendingTotal=snap.total;
       const mounted=start(0,snap,{pages,report});const readerSession=session;
       const [rows]=await Promise.all([list,mounted]);
       if(selected!==owner||!rows?.length)return;
       if(session!==readerSession&&screen!=='details')return;
       const i=findIndex(rows);
       if(i<0){if(screen==='details')details(s,t,rows);return;}
-      owner.rows=rows;delete owner.pendingTotal;renderChapters(s,t,rows);
+      owner.rows=rows;delete owner.pendingTotal;delete owner.loadingChapterList;renderChapters(s,t,rows);
       if(screen==='reader'){
         for(const el of $('strip').querySelectorAll('[data-i]'))el.dataset.i=i;
         next=i+1;setCurrent(i);$('more').hidden=next>=rows.length;
@@ -595,9 +701,12 @@ function mergeHints(entries){
     if(!item.title||excludedTitle(item.title))continue;
     const names=titles(item), keys=names.map(normalizeTitle);
     const matches=merged.filter(t=>titles(t).some(n=>keys.includes(normalizeTitle(n))));
-    if(!matches.length){merged.push({...item,names});continue;}
+    const sources=new Set([raw.hintSource||'known']),pos=raw.hintPos??0;
+    if(!matches.length){merged.push({...item,names,hintSources:sources,hintPos:pos});continue;}
     const first=matches[0];
     first.year||=item.year;first.format||=item.format;first.names=strings([matches.map(titles),names]);first.hintCover||=item.hintCover||matches.find(x=>x.hintCover)?.hintCover;
+    for(const m of matches){for(const s of m.hintSources||[])sources.add(s);first.hintPos=Math.min(first.hintPos??pos,m.hintPos??pos,pos);}
+    first.hintSources=sources;
     for(const duplicate of matches.slice(1))merged.splice(merged.indexOf(duplicate),1);
   }
   return merged;
@@ -606,19 +715,27 @@ function displayHints(items,q,version){
   if(version!==hintsVersion)return;
   const box=$('suggestions');
   const term=normalizeTitle(q);
-  const choices=mergeHints(items).filter(t=>titles(t).some(n=>normalizeTitle(n).includes(term)));
+  // Каталоги отвечают в разном порядке: ранжируем всё собранное, иначе первый ответ занимает все 8 мест
+  const rank=t=>Math.min(...titles(t).map(normalizeTitle).map(n=>n===term?0:n.startsWith(term)?(/[\p{L}\p{N}]/u.test(n[term.length])?2:1):(' '+n).includes(' '+term)?3:4));
+  // Точное совпадение — первым; дальше доверяем каталогам: тайтл, найденный в нескольких каталогах и стоящий
+  // у них выше, важнее короткого додзинси с похожим именем (иначе «клин» не находит «Клинок, рассекающий демонов»)
+  const choices=mergeHints(items).filter(t=>titles(t).some(n=>normalizeTitle(n).includes(term)))
+    .map((t,i)=>({t,i,r:rank(t),n:t.hintSources?.size||1,p:t.hintPos??0}))
+    .sort((a,b)=>(a.r>0)-(b.r>0)||b.n-a.n||a.p-b.p||a.r-b.r||a.i-b.i).map(x=>x.t);
   currentHints=choices;
-  for(const t of choices){
+  const kept=[];
+  for(const t of choices.slice(0,8)){
     const keys=new Set(titles(t).map(normalizeTitle));
-    const existing=[...box.children].find(b=>titles(b.hint).some(n=>keys.has(normalizeTitle(n))));
-    if(existing){existing.hint=t;updateHintCover(existing.firstElementChild,t);const caption=existing.lastElementChild;if(metaLine(t)&&!caption.querySelector('.publication'))caption.append(text('small',metaLine(t),'publication'));continue;}
-    if(box.childElementCount>=8)continue;
+    const existing=[...box.children].find(b=>b.hint&&titles(b.hint).some(n=>keys.has(normalizeTitle(n))));
+    if(existing){existing.hint=t;updateHintCover(existing.firstElementChild,t);const caption=existing.lastElementChild;if(metaLine(t)&&!caption.querySelector('.publication'))caption.append(text('small',metaLine(t),'publication'));kept.push(existing);continue;}
     const names=titles(t),label=names.find(n=>normalizeTitle(n).startsWith(term))||t.title;
     const b=action(label,()=>{recommendationScroll=null;$('backToRecommendations').hidden=true;chosen=b.hint;$('query').value=label;syncClear();$('search').requestSubmit();});b.hint=t;
     const others=names.filter(n=>normalizeTitle(n)!==normalizeTitle(label));
     const alt=others.find(n=>/[а-яё]/i.test(n))||others[0];
-    addHintLabel(b,t,label,alt);box.append(b);
+    addHintLabel(b,t,label,alt);kept.push(b);
   }
+  for(const b of [...box.children])if(b.hint&&!kept.includes(b))b.remove();
+  box.prepend(...kept);
   box.hidden=!box.childElementCount;
 }
 $('query').addEventListener('input',()=>{
@@ -626,28 +743,38 @@ $('query').addEventListener('input',()=>{
   if(!q)return;
   const version=hintsVersion,items=[...knownSeries];
   displayHints(items,q,version);
-  hintsTimer=setTimeout(async()=>{
-    await Promise.all([lib,sources[2],desu,shi].map(async source=>{
-      try{
-        const rows=await lookup(source,q);
-        if(version!==hintsVersion)return;
-        items.push(...rows.map(t=>({...t,hintCover:hintImageUrl(t.cleanCover||t.cover,source.ref)})));
-        displayHints(items,q,version);
-      }catch{}
-    }));
+  // Кнопка поиска по введённому видна сразу: недоступное зеркало держит ответ до таймаута (на Fold — 27 с)
+  const syncLiteral=()=>{
     if(version!==hintsVersion)return;
-    if(currentHints.some(t=>titles(t).some(n=>normalizeTitle(n)===normalizeTitle(q))))return;
-    const fallback=action('Искать «'+q+'» по введённому названию',()=>{
+    const box=$('suggestions'),old=box.querySelector('.literalSearch');
+    if(currentHints.some(t=>titles(t).some(n=>normalizeTitle(n)===normalizeTitle(q)))){old?.remove();box.hidden=!box.childElementCount;return;}
+    if(old){box.append(old);return;}
+    box.append(action('Искать «'+q+'» по введённому названию',()=>{
       recommendationScroll=null;$('backToRecommendations').hidden=true;chosen={title:q,names:[]};$('search').requestSubmit();
-    },'literalSearch');
-    $('suggestions').append(fallback);$('suggestions').hidden=false;
+    },'literalSearch'));
+    box.hidden=false;
+  };
+  hintsTimer=setTimeout(()=>{
+    syncLiteral();
+    for(const source of [lib,sources[2],desu,shi])lookup(source,q).then(rows=>{
+      if(version!==hintsVersion)return;
+      items.push(...rows.map((t,i)=>({...t,hintSource:source.name,hintPos:i,hintCover:hintImageUrl(t.cleanCover||t.cover,source.ref)})));
+      displayHints(items,q,version);syncLiteral();
+    },()=>{});
   },350);
 });
 document.addEventListener('pointerdown',e=>{if(!e.target.closest('#search,#suggestions'))hideHints();});
 $('query').addEventListener('focus',()=>{if($('suggestions').hidden&&$('query').value.trim())$('query').dispatchEvent(new Event('input'));});
 $('query').addEventListener('keydown',e=>{if(e.key==='Escape')hideHints();});
 $('search').onsubmit=async ev=>{
-  ev.preventDefault();if(!chosen)return;const input=$('query').value.trim();if(!input)return;chosen=catalogueTitle(chosen);const q=input.includes(' / ')?chosen.title:input;$('query').value=q;
+  ev.preventDefault();const input=$('query').value.trim();if(!input)return;
+  // Enter без выбора подсказки: лучшая подсказка («клин» → «Клинок, рассекающий демонов»); поиск по введённому — только если подсказок нет
+  let picked=false;
+  if(!chosen){
+    picked=Boolean(currentHints[0]);
+    chosen=currentHints[0]||{title:input,names:[]};recommendationScroll=null;$('backToRecommendations').hidden=true;
+  }
+  chosen=catalogueTitle(chosen);const q=picked||input.includes(' / ')?chosen.title:input;$('query').value=q;
   hideHints();clearOverview();prepareTitlePanel();$('query').blur();const token=++generation;
   const entry=chosen||currentHints.find(t=>titles(t).some(n=>normalizeTitle(n)===normalizeTitle(q)))||knownTitle(q), terms=entry?strings([q,titles(entry)]):[q];
   const last=latestReading(entry||{title:q});
@@ -964,7 +1091,22 @@ function setCurrent(i){
   currentIndex=i;$('currentChapter').textContent=selected.rows[i].label;
   $('readerChapterLabel').textContent=selected.rows[i].label;
   $('previousChapter').disabled=i===0;$('nextChapter').disabled=i===selected.rows.length-1;
+  updateFinishTitle();
 }
+function updateFinishTitle(){
+  const button=$('finishTitle');
+  const last=chapterReader.pages.at(-1);
+  const canFinish=screen==='reader'&&chapterReader.active&&!selected?.loadingChapterList&&
+    currentIndex===selected?.rows.length-1&&last?.classList.contains('loaded')&&last.hasAttribute('data-visible');
+  button.hidden=!canFinish;$('nextChapter').hidden=Boolean(canFinish);
+  if(canFinish)button.textContent=savedTitles[savedIndex(selected.t)]?.shelf===completedShelf?'На полку':'Отметить прочитанным';
+}
+$('finishTitle').onclick=()=>{
+  save();
+  if(savedTitles[savedIndex(selected.t)]?.shelf===completedShelf){openTrophy();return;}
+  putOnShelf(selected.t,completedShelf);
+  updateFinishTitle();
+};
 function readerTop(){return Math.max(0,$('reader').querySelector('nav').getBoundingClientRect().bottom)+2;}
 var releaseAnchor;
 function restoreAnchor(box,fraction,token){
@@ -1221,6 +1363,7 @@ function scrollPage(){
 }
 function save(){
   if(screen!=='reader'||!selected)return;
+  updateFinishTitle();
   const node=chapterReader.active?chapterReader.current:scrollPage();
   if(!node||!node.classList.contains('loaded'))return;
   const c=selected.rows[Number(node.dataset.i)];const rect=node.getBoundingClientRect();

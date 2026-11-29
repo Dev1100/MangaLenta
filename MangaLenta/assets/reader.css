@@ -60,6 +60,7 @@
 }
 
 #reader #chapterBar button { background: transparent; color: inherit; }
+#reader #chapterBar #finishTitle { color: var(--reader-accent); font-size: 12px; line-height: 1.15; max-width: 105px; padding-inline: 6px; }
 #reader #chapterBar .chapterList { min-width: 0; grid-template-columns: minmax(0, 1fr); text-align: center; }
 #reader #chapterBar .chapterList strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #reader #chapterBar .chapterList span { color: var(--reader-muted); }
