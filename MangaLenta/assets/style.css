@@ -49,8 +49,19 @@ button.brand{background:transparent;padding:0;text-align:left;white-space:nowrap
 .homeReadingText strong { font-size: 14px; }
 .homeReadingPosition { color: var(--muted); font-size: 12px; }
 .homeReadingArrow { font-size: 19px; color: var(--accent); }
-.homeCollectionsLinks { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 12px; }
-.homeCollectionsLinks button { background: var(--pill); padding-inline: 11px; color: var(--accent); font-size: 13px; font-weight: 600; }
+.homeCollectionsLinks, .homeShortcuts, .detailActions { display: flex; flex-wrap: wrap; gap: 6px; }
+.homeCollectionsLinks { margin: 10px 0 12px; }
+.homeShortcuts { margin-top: 9px; }
+.detailActions { margin: 12px 0; }
+.actionPill { min-height: 44px; padding: 7px 13px; border-radius: 999px; font-size: 13px; font-weight: 600; }
+.actionPill[aria-pressed="true"], .accentAction { background: var(--pill); color: var(--accent); }
+.titleMetadata { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 9px; }
+.titleMetadata:has(> :not([hidden])) { min-width: 0; }
+.titleMetadata:not(:has(> :not([hidden]))) { display: none; }
+.titleStatus {
+  background: var(--pill); color: var(--accent); border-radius: 999px;
+  display: inline-block; padding: 3px 8px; font-size: 12px; font-weight: 600;
+}
 #homePicks { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 9px; }
 .homePick { display: grid; align-content: start; gap: 6px; min-width: 0; padding: 0 0 4px; background: transparent; text-align: start; }
 .homePick img { display: block; width: 100%; height: auto; aspect-ratio: 2 / 3; object-fit: cover; border-radius: 9px; background: var(--soft); }
@@ -58,7 +69,20 @@ button.brand{background:transparent;padding:0;text-align:left;white-space:nowrap
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
   overflow: hidden; font-size: clamp(11px, 2.6vw, 14px); line-height: 1.25; overflow-wrap: anywhere;
 }
-#homeTrophy { margin-top: 4px; }
+#homeUpdatesCount {
+  margin-inline-start: 3px; padding: 2px 6px; border-radius: 10px; color: var(--bg);
+  background: var(--ink); font-variant-numeric: tabular-nums; font-weight: 650;
+}
+.updateTitleHeading { display: flex; align-items: start; justify-content: space-between; gap: 8px 14px; }
+.updatesMenuIcon { display: inline-grid; place-items: center; height: 22px; }
+.updatesMenuIcon::before { content: ''; width: 10px; height: 10px; border: 1.5px solid currentColor; border-radius: 50%; }
+#updatesStatus { color: var(--muted); margin: 8px 0 13px; font-size: 14px; }
+#updatesStatus:empty { display: none; }
+.updateTitle { min-width: 0; padding: 12px 0 6px; border-top: 1px solid var(--line); }
+.updateTitleHeading h2 { overflow-wrap: anywhere; }
+.updateSource { color: var(--muted); }
+#updatesList .updateChapter { overflow-wrap: anywhere; }
+#updatesList .note { margin: 8px 0; }
 #trophy { max-width: 920px; }
 .trophyHeading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 16px; margin: 15px 0 12px; }
 .trophyHeading h1 { margin: 0; font-family: Georgia, serif; font-size: clamp(32px,6vw,50px); font-weight: 500; letter-spacing: -.045em; }
@@ -164,7 +188,7 @@ button.brand{background:transparent;padding:0;text-align:left;white-space:nowrap
 #menuPanel{position:absolute;z-index:5;right:0;top:calc(100% + 6px);min-width:218px;padding:6px;background:var(--surface);border:1px solid var(--line);border-radius:16px;box-shadow:0 8px 28px #0002}
 #menuPanel button{background:transparent;color:var(--ink);display:flex;align-items:center;gap:13px;width:100%;min-height:48px;font-size:16px;text-align:left;border-radius:10px;padding:8px 12px}
 #menuPanel button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
-#history h1{margin:16px 0}.matchTitle{font-size:15px;color:var(--muted);margin:4px 0}.chapterCount{display:block;font-size:24px;letter-spacing:-.6px}
+#history h1,#updates h1{margin:16px 0}.matchTitle{font-size:15px;color:var(--muted);margin:4px 0}.chapterCount{display:block;font-size:24px;letter-spacing:-.6px}
 .card .item{width:auto;margin:10px 0;background:var(--soft);border:0;border-radius:12px;padding:9px 15px;font-size:15px;font-weight:600}
 .card .webAction{background:#dff4e8;color:#17633c}[data-theme=dark] .card .webAction{background:#213b30;color:#9ae2b9}
 .card details{margin:6px 0;color:var(--muted);font-size:14px}.card summary{cursor:pointer;padding:6px 0}
@@ -324,7 +348,7 @@ button[aria-busy=true]{opacity:.6}
 .savedRow .savedCount,.titleHint .note{display:block;margin-top:4px;font-size:.84rem;line-height:1.35;font-weight:400}
 #resume .savedRow{border-bottom:0}
 #resume:not(:empty){margin-top:16px;padding-top:6px}
-#history h1,#saved h1,#recommend h1,#guide h1{line-height:1.18;letter-spacing:-.025em;margin-bottom:.45em}
+#history h1,#saved h1,#recommend h1,#guide h1,#updates h1{line-height:1.18;letter-spacing:-.025em;margin-bottom:.45em}
 .guideName,#results .matchTitle,#reading{line-height:1.25;overflow-wrap:anywhere}
 #menuPanel button,#chapters button,#chapterBar button{font-family:inherit}
 #source,.guideIntro,#results .note{line-height:1.4}
@@ -400,9 +424,6 @@ button[aria-busy=true]{opacity:.6}
 @keyframes supportLight{to{opacity:.34}}
 /* открытая клавиатура на Fold оставляет ~300px: компактные подсказки, чтобы влезало больше строк */
 @media (max-height: 420px) { #suggestions { padding: 6px 10px; } #suggestions .titleHint { min-height: 44px; padding-block: 4px; } #suggestions .titleHint .savedThumb, #suggestions .titleHint img { width: 26px; height: 36px; } #suggestions .titleHint .note { display: none; } }
-/* закладка на странице глав: раньше была только на карточке тайтла над источниками */
-#saveDetails,#openCard{margin:0 6px 12px 0;min-height:38px;padding:7px 15px;border-radius:999px;font-size:14px;font-weight:600}
-#saveDetails[aria-pressed="true"]{color:var(--accent);background:var(--pill)}
 /* связанные тайтлы под карточкой (Shikimori /related): лента обложек */
 #relatedTitles{margin:16px 0 6px}
 #relatedTitles h2{margin:0 0 8px;font-size:15px;color:var(--muted);font-weight:600}
@@ -421,6 +442,6 @@ button[aria-busy=true]{opacity:.6}
   #titleContent:has(#overview:not([hidden])) #results { grid-column: 2; grid-row: 2; }
   #chapters { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); column-gap: 28px; }
   #chapters > :not(button) { grid-column: 1 / -1; }
-  #resume, #savedList { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 28px; }
+  #resume, #savedList, #updatesList { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 28px; align-items: start; }
   #resume > p, #savedList > p { grid-column: 1 / -1; }
 }
