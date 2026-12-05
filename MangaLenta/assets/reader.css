@@ -41,9 +41,21 @@
   padding: 5px max(8px, calc((100% - 720px) / 2));
 }
 
-.readerTitle { min-width: 0; display: grid; gap: 3px; }
-.readerTitle strong, .readerTitle span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.readerTitle span { font-size: 12px; color: var(--reader-muted); }
+.readerTitle {
+  min-width: 0;
+  min-height: 44px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-content: center;
+  gap: 3px 8px;
+  padding: 3px 6px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+}
+.readerTitle strong, #readerChapterLabel { grid-column: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#readerChapterLabel { font-size: 12px; color: var(--reader-muted); }
+.readerCardLink { grid-area: 1 / 2 / span 2; align-self: center; color: var(--reader-muted); }
 .readerIcon {
   display: grid;
   place-items: center;
