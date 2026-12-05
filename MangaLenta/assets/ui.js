@@ -1394,6 +1394,9 @@ function message(e){
   if(/страниц[ыа].*не найден|нет доступных страниц/i.test(m))return 'Не удалось получить страницы. Сайт не указал причину';
   return m.match(/HTTP \d+/)?.[0]||(/не вернул изображение/.test(m)?'Сайт не вернул изображение':/JSON|Unexpected|parse/i.test(m)?'ответ сайта изменился':/UnknownHost|Timeout|IOException|SSL/i.test(m)?'ошибка сети':m);
 }
+// The search overview names the series only for titles opened from those search results; a title
+// opened from an extension catalogue or elsewhere while old results linger must not inherit it.
+function searchSeriesKey(){return detailsParent==='home'?overviewKey:'';}
 async function openTitle(s,t,rows,versions=[],parent='home'){
   detailsParent=parent;
   const token=++session;selected=null;show('details');$('name').textContent=titleName(t);$('source').textContent=s.name;
@@ -1507,7 +1510,7 @@ function start(i,snap=null,opening=null){
   if(selected.s.siteReader||(selected.t.webReader&&!selected.tryInternal)){
     const {s,t,rows}=selected,c=rows[i];
     return openChapterSite(s,t,c,()=>{
-      mark={s:s.name,id:t.id,title:t.title,c:c.id,n:c.n,v:c.v,label:c.label,page:0,fraction:0,seriesKey:snap?.seriesKey||overviewKey,total:rows.length,web:true};
+      mark={s:s.name,id:t.id,title:t.title,c:c.id,n:c.n,v:c.v,label:c.label,page:0,fraction:0,seriesKey:snap?.seriesKey||searchSeriesKey(),total:rows.length,web:true};
       remember(mark);store('bookmark',JSON.stringify(mark));
     });
   }
@@ -1588,7 +1591,7 @@ async function probeChapter(source,c){
   const ref=c.readerRef||workingUrl(source===lib?lib.ref:(/^https:/.test(c.id)?c.id:source.ref));
   for(let i=0;i<Math.min(2,pages.length);i++){
     try{await request(pages[i],ref,'image-check');return {page:i+1};}
-    catch(e){if(e.access||i+1===Math.min(2,pages.length))throw e;}
+    catch(e){if(source.mihonKey)markMihonLogin(e);if(e.access||i+1===Math.min(2,pages.length))throw e;}
   }
 }
 function transient(e){
@@ -1762,7 +1765,7 @@ function save(){
   const c=selected.rows[Number(node.dataset.i)];const rect=node.getBoundingClientRect();
   const fraction=chapterReader.active?0:Math.max(0,Math.min(0.99,(readerTop()-rect.top)/rect.height));
   mark={s:selected.s.name,id:selected.t.id,title:selected.t.title,c:c.id,n:c.n,label:c.label,page:Number(node.dataset.page),fraction};
-  mark.v=c.v;mark.seriesKey=selected.seriesKey||overviewKey;mark.total=selected.pendingTotal??selected.rows.length;
+  mark.v=c.v;mark.seriesKey=selected.seriesKey||searchSeriesKey();mark.total=selected.pendingTotal??selected.rows.length;
   const serialized=JSON.stringify(mark);
   if(session!==savedReaderSession||serialized!==lastSavedPosition){
     remember(mark);store('bookmark',serialized);

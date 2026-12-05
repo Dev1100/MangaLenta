@@ -29,11 +29,13 @@ function mihonRequest(action,fields={}){
 // 401/403 from an extension usually means the site wants a signed-in session (or a passed
 // anti-bot check). Mark it so the reader offers «Залогиниться»: the in-app WebView shares
 // CookieManager with the extension's OkHttp cookie jar, so the retry goes out signed in.
-function mihonLoginGate(error){
-  if(/\bHTTP (error )?40[13]\b/.test(error.message))
+function markMihonLogin(error){
+  // Extensions also say it themselves («Авторизуйтесь в WebView», «Log in via WebView») with other codes.
+  if(!error.access&&/\bHTTP (error )?40[13]\b|WebView/i.test(error.message))
     Object.assign(error,{access:'login',message:'Сайт открывает это после входа. Залогинься и повтори'});
-  throw error;
+  return error;
 }
+function mihonLoginGate(error){throw markMihonLogin(error);}
 
 function updateMihonSources(data){
   mihonInstalled=data.installed;
@@ -64,6 +66,8 @@ function updateMihonSources(data){
           return mihonRequest('pages',{source:row.key,chapterId:chapter.id,label:chapter.label}).catch(mihonLoginGate);
         },
         chapterUrl:c=>c.url||null,
+        siteOnRestrictedChapter:true, // search card offers the site sign-in when chapters need it
+
       };
       mihonAdapters.set(row.key,adapter);sources.push(adapter);
     }

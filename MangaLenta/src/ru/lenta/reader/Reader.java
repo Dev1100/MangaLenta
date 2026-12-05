@@ -31,7 +31,9 @@ public class Reader extends Activity {
     private final LibSession mangaLibSession=new LibSession("1","https://mangalib.org"),hentaiLibSession=new LibSession("4","https://hentailib.me");
     private boolean accountLinking;
     final ExecutorService workers=Executors.newFixedThreadPool(6);
-    final ExecutorService extensionWorkers=Executors.newFixedThreadPool(3);
+    // Global search queries every enabled extension at once (each call may wait up to 25 s on the network);
+    // a small pool queues them past the 55 s timeout on the JS side.
+    final ExecutorService extensionWorkers=Executors.newFixedThreadPool(10);
     WebView web;
     android.widget.LinearLayout sitePanel;
     WebView siteView;
