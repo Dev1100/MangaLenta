@@ -1356,7 +1356,7 @@ $('search').onsubmit=async ev=>{
       }
     }
     if(token===generation){
-      if((lookupFailed||s===desu)&&!shown){
+      if((lookupFailed||s===desu||s.mihonKey)&&!shown){ // installed extensions always report back, even with no match
         if(lookupFailed){
           card.append(text('p',accessLabels[lookupError?.access]||message(lookupError),'note error'));
         }else card.append(text('small','Совпадений в каталоге не найдено','note'));place(card,-1);

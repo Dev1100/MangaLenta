@@ -41,7 +41,9 @@ class ChapterUpdateJob : JobService() {
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         val text = if (chapters.size == 1) chapters[0] else "Новых глав: ${chapters.size} · ${chapters.first()}" // Mihon lists newest first
         val notification = Notification.Builder(this, CHANNEL)
-            .setSmallIcon(applicationInfo.icon) // ponytail: launcher icon as status icon; add a monochrome drawable for a crisp one
+            // R is not visible to this Kotlin module, so the drawable is looked up by name.
+            .setSmallIcon(resources.getIdentifier("ic_stat_chapters", "drawable", packageName).takeIf { it != 0 } ?: applicationInfo.icon)
+            .setColor(0xFFE88A9A.toInt())
             .setContentTitle(title).setContentText(text)
             .setContentIntent(PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
             .setAutoCancel(true).build()
