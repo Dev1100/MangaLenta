@@ -20,17 +20,24 @@ class ChapterUpdateJob : JobService() {
     override fun onStartJob(params: JobParameters): Boolean {
         worker = Thread {
             try {
-                MihonExtensionHost.get(this).checkFollowed().forEachIndexed { index, (title, chapters) -> notify(index, title, chapters) }
+                val extensions=runCatching { MihonExtensionHost.get(this).checkFollowed() }.getOrDefault(emptyList())
+                extensions.forEachIndexed { index, (title, chapters) -> runCatching { notify(index,title,chapters) }.getOrNull() }
+                if (!Thread.currentThread().isInterrupted) BuiltinChecks(this).run().forEachIndexed { index,(title,chapters) ->
+                    runCatching { notify(index+extensions.size,title,chapters) }.getOrNull()
+                }
             } catch (_: Throwable) {
                 // A broken extension must not crash the app in the background; the next run retries.
             }
-            jobFinished(params, false)
-        }.apply { start() }
+            if (worker === Thread.currentThread()) jobFinished(params, false)
+        }
+        worker?.start()
         return true
     }
 
     override fun onStopJob(params: JobParameters): Boolean {
-        worker?.interrupt()
+        val old=worker
+        worker=null
+        old?.interrupt()
         return true
     }
 
@@ -58,10 +65,11 @@ class ChapterUpdateJob : JobService() {
         @JvmStatic
         fun schedule(context: Context) {
             val scheduler = context.getSystemService(JobScheduler::class.java)
-            if (scheduler.getPendingJob(JOB) != null) return
+            val interval = TimeUnit.HOURS.toMillis(context.getSharedPreferences("schedule", 0).getInt("hours", 4).toLong())
+            if (scheduler.getPendingJob(JOB)?.intervalMillis == interval) return
             scheduler.schedule(JobInfo.Builder(JOB, ComponentName(context, ChapterUpdateJob::class.java))
                 .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
-                .setPeriodic(TimeUnit.HOURS.toMillis(4))
+                .setPeriodic(interval)
                 .setPersisted(true).build())
         }
     }

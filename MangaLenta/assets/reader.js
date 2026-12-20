@@ -13,16 +13,48 @@ class ChapterReader {
     this.pages = [];
     this.groups = [];
     this.index = 0;
+    this.pointers = new Map();
+    this.zoom = 1;
+    this.panX = 0;
+    this.panY = 0;
+    this.pinch = null;
+    this.panDrag = null;
+    this.lastTap = null;
+    this.tapTimer = 0;
+    this.scrubTimer = 0;
+    this.titleKey = '';
+    this.wideScreen = innerWidth >= 600;
+    this.globalSettings = {};
+    this.titleOverrides = {};
+    this.defaults = Object.fromEntries(
+      [...this.form.querySelectorAll('select')].map(field => [field.name, field.value])
+    );
     try {
-      const saved = JSON.parse(localStorage.getItem('readerSettings'));
-      for (const field of this.form.querySelectorAll('select')) {
-        if (Array.from(field.options).some(option => option.value === saved?.[field.name])) {
-          field.value = saved[field.name];
-        }
-      }
-    } catch {}
+      const saved = JSON.parse(vault.getItem('readerSettings'));
+      if (saved && typeof saved === 'object') this.globalSettings = saved;
+    } catch { storageWarning(); }
+    try {
+      const overrides = JSON.parse(vault.getItem('readerTitleSettings'));
+      if (overrides && typeof overrides === 'object') this.titleOverrides = overrides;
+    } catch { storageWarning(); }
+    this.applySettingsValues({ ...this.defaults, ...this.globalSettings });
     this.readSettings();
-    this.form.addEventListener('change', () => onChange('settings'));
+    const perTitleBox = document.getElementById('readerPerTitle');
+    if (perTitleBox) {
+      perTitleBox.addEventListener('change', () => {
+        if (!this.titleKey) { perTitleBox.checked = false; return; }
+        if (!perTitleBox.checked) {
+          delete this.titleOverrides[this.titleKey];
+          try { vault.setItem('readerTitleSettings', JSON.stringify(this.titleOverrides)); } catch { storageWarning(); }
+          this.applySettingsValues({ ...this.defaults, ...this.globalSettings });
+        }
+        onChange('settings');
+      });
+    }
+    this.form.addEventListener('change', event => {
+      if (event.target === perTitleBox) return;
+      onChange('settings');
+    });
     document.getElementById('openReaderSettings').onclick = () => this.dialog.showModal();
     document.getElementById('closeReaderSettings').onclick = () => this.dialog.close();
     this.dialog.addEventListener('click', event => {
@@ -31,18 +63,30 @@ class ChapterReader {
       if (event.clientX < left || event.clientX > right ||
           event.clientY < top || event.clientY > bottom) this.dialog.close();
     });
-    this.range.oninput = () => this.go(Number(this.range.value));
+    this.range.oninput = () => {
+      const idx = Number(this.range.value);
+      this.go(idx);
+      this.showScrubPreview(idx);
+    };
+    this.range.addEventListener('pointerdown', () => this.showScrubPreview(this.index));
+    const endScrub = () => this.hideScrubPreview(450);
+    this.range.addEventListener('pointerup', endScrub);
+    this.range.addEventListener('pointercancel', endScrub);
+    this.range.addEventListener('change', endScrub);
     this.previous.onclick = () => this.step(-1);
     this.next.onclick = () => this.step(1);
     this.strip.addEventListener('pointerdown', event => this.pointerDown(event));
     this.strip.addEventListener('pointermove', event => this.pointerMove(event));
     this.strip.addEventListener('pointerup', event => this.pointerUp(event));
-    this.strip.addEventListener('pointercancel', () => {
+    this.strip.addEventListener('pointercancel', event => {
+      this.pointers.delete(event.pointerId);
+      if (this.pointers.size < 2) this.pinch = null;
+      this.panDrag = null;
       this.pointer = null;
       if (this.turn && !this.turnFrame) this.settleTurn(false);
     });
     document.addEventListener('keydown', event => {
-      if (!this.active || this.root.hidden || this.dialog.open || event.defaultPrevented ||
+      if (!this.active || this.root.hidden || this.dialog.open || document.getElementById('textLens')?.open || event.defaultPrevented ||
           event.target.closest('input,select,textarea,button,dialog') || event.altKey || event.ctrlKey || event.metaKey) return;
       const step = { ArrowLeft: this.rtl ? 1 : -1, ArrowRight: this.rtl ? -1 : 1,
         PageUp: -1, PageDown: 1 }[event.key];
@@ -61,7 +105,10 @@ class ChapterReader {
   }
 
   // «Авто»: книга для манги, лента для манхвы/маньхуа и для глав из длинных полос (решает ui.js через setAuto)
-  get active() { return this.settings.mode === 'book' || (this.settings.mode === 'auto' && this.auto !== 'scroll'); }
+  get active() {
+    const mode = (this.wideScreen ? this.settings.wideMode : this.settings.narrowMode) || this.settings.mode;
+    return mode === 'book' || (mode === 'auto' && this.auto !== 'scroll');
+  }
   setAuto(mode) {
     const changed = this.auto !== mode;
     this.auto = mode;
@@ -71,10 +118,56 @@ class ChapterReader {
   }
   get rtl() { return this.settings.direction === 'rtl'; }
   // настройка «Заполнение»: насколько можно увеличить страницу, подрезав края, чтобы убрать полосы фона
-  get fillLimit() { return { none: 1, strong: 1.12 }[this.settings.fill] || 1.06; }
+  get fillLimit() { return { none: 1, strong: 1.12, smart: 1.04 }[this.settings.fill] || 1.06; }
   get current() { return this.pages[this.index]; }
 
+  applySettingsValues(values) {
+    for (const field of this.form.querySelectorAll('select')) {
+      const val = values?.[field.name];
+      if (Array.from(field.options).some(option => option.value === val)) {
+        field.value = val;
+      }
+    }
+  }
+
+  setTitleKey(key) {
+    this.titleKey = key || '';
+    const override = this.titleKey ? this.titleOverrides[this.titleKey] : null;
+    const perTitleBox = document.getElementById('readerPerTitle');
+    if (perTitleBox) {
+      perTitleBox.checked = Boolean(override);
+      perTitleBox.disabled = !this.titleKey;
+    }
+    this.applySettingsValues({ ...this.defaults, ...this.globalSettings, ...(override || {}) });
+    this.readSettings();
+  }
+
   readSettings() {
+    const controls=this.form.elements;
+    const panel=controls.panelGesture.value, zoom=controls.zoomGesture;
+    if(zoom.value===panel)zoom.value='pinch';
+    for(const option of zoom.options)option.disabled=option.value===panel;
+    const lensFree=panel!=='hold'&&zoom.value!=='hold';
+    controls.textLens.disabled=!lensFree;
+    controls.holdDelay.disabled=lensFree&&controls.textLens.value==='off';
+    controls.doubleDelay.disabled=panel!=='double'&&zoom.value!=='double';
+    const gesture={tap:'одно касание',double:'двойное касание',hold:'удержание'};
+    document.getElementById('gestureSummary').textContent='Панели — '+gesture[panel]+'. Масштаб — '+(gesture[zoom.value]?gesture[zoom.value]+' или ':'')+'жест двумя пальцами.';
+    const autoLens=controls.autoLens.value==='on';
+    controls.volumeKeys.disabled=autoLens;
+    for(const option of controls.volumeKeys.options){
+      option.textContent=autoLens?'Листают реплики':option.value==='on'?'Листают страницы':'Выключены';
+    }
+    if(autoLens){
+      document.getElementById('gestureSummary').textContent+=' Автолупа находит мелкие реплики. Громкость − открывает следующую, + возвращает предыдущую. На границе страницы кнопки листают дальше или назад.';
+    }else if(!lensFree||controls.textLens.value!=='off'){
+      document.getElementById('gestureSummary').textContent+=lensFree?
+        ' Удерживайте мелкий текст, чтобы открыть лупу. Внутри окна можно двигать страницу.':
+        ' Для лупы освободите жест удержания.';
+    }
+    if(controls.lensControls.value==='hide'){
+      document.getElementById('gestureSummary').textContent+=' Коснитесь лупы, чтобы на время показать кнопки. Касание снаружи закрывает окно.';
+    }
     this.settings = Object.fromEntries(
       [...this.form.querySelectorAll('select')].map(field => [field.name, field.value])
     );
@@ -82,25 +175,112 @@ class ChapterReader {
     this.root.dataset.readerPaper = this.settings.paper;
     this.root.dataset.direction = this.settings.direction;
     this.root.dataset.gutter = this.settings.gutter || 'spine';
+    this.root.dataset.filter = this.settings.filter || 'none';
+    this.root.dataset.hud = this.settings.hud || 'on';
     this.previous.textContent = this.rtl ? '›' : '‹';
     this.next.textContent = this.rtl ? '‹' : '›';
     this.form.querySelectorAll('[data-book-setting]').forEach(control => {
       control.disabled = !this.active;
     });
+    window.App?.setVolumeKeys?.((autoLens || this.settings.volumeKeys === 'on') && !this.root.hidden);
   }
 
   storeSettings() {
     this.readSettings();
-    localStorage.setItem('readerSettings', JSON.stringify(this.settings));
+    const perTitleBox = document.getElementById('readerPerTitle');
+    if (perTitleBox?.checked && this.titleKey) {
+      const keys = ['panelGesture','zoomGesture','autoLens','lensControls','textLens','doubleDelay','holdDelay','edgeAction','wideMode','narrowMode','tapWidth', 'mode', 'spread', 'gutter', 'fill', 'direction', 'effect', 'paper', 'filter'];
+      const slice = {};
+      for (const k of keys) slice[k] = this.settings[k];
+      this.titleOverrides[this.titleKey] = slice;
+      try { vault.setItem('readerTitleSettings', JSON.stringify(this.titleOverrides)); } catch { storageWarning(); }
+      this.globalSettings = { ...this.defaults, ...this.globalSettings, foldCover: this.settings.foldCover, volumeKeys: this.settings.volumeKeys, hud: this.settings.hud };
+      try { vault.setItem('readerSettings', JSON.stringify(this.globalSettings)); } catch { storageWarning(); }
+    } else {
+      if (this.titleKey && this.titleOverrides[this.titleKey]) {
+        delete this.titleOverrides[this.titleKey];
+        try { vault.setItem('readerTitleSettings', JSON.stringify(this.titleOverrides)); } catch { storageWarning(); }
+      }
+      this.globalSettings = { ...this.settings };
+      try { vault.setItem('readerSettings', JSON.stringify(this.globalSettings)); } catch { storageWarning(); }
+    }
+  }
+
+  resetZoom() {
+    this.zoom = 1;
+    this.panX = 0;
+    this.panY = 0;
+    this.pinch = null;
+    this.panDrag = null;
+    this.strip.style.transform = '';
+    this.strip.classList.remove('zoomed');
+  }
+
+  applyTransform() {
+    if (this.zoom <= 1) {
+      this.resetZoom();
+      return;
+    }
+    const { width, height } = this.strip.getBoundingClientRect();
+    const baseW = width / this.zoom;
+    const baseH = height / this.zoom;
+    const maxX = Math.max(0, (baseW * (this.zoom - 1)) / 2);
+    const maxY = Math.max(0, (baseH * (this.zoom - 1)) / 2);
+    this.panX = Math.max(-maxX, Math.min(maxX, this.panX));
+    this.panY = Math.max(-maxY, Math.min(maxY, this.panY));
+    this.strip.classList.add('zoomed');
+    this.strip.style.transform = `translate3d(${this.panX}px, ${this.panY}px, 0) scale(${this.zoom})`;
   }
 
   reset() {
     this.stopTurn();
+    this.resetZoom();
+    this.hideScrubPreview(0);
+    this.lastTap=null;
+    this.pointers.clear();
+    clearTimeout(this.tapTimer);
     this.pointer = null;
     this.pages = [];
     this.groups = [];
     this.index = 0;
     this.render();
+  }
+
+  showScrubPreview(index) {
+    const preview = document.getElementById('readerScrubPreview');
+    const imgEl = document.getElementById('readerScrubImg');
+    const label = document.getElementById('readerScrubLabel');
+    if (!preview || !label || !this.pages.length) return;
+    clearTimeout(this.scrubTimer);
+    const clamped = Math.max(0, Math.min(index, this.pages.length - 1));
+    label.textContent = (clamped + 1) + ' / ' + this.pages.length;
+    const box = this.pages[clamped];
+    const pageImg = box?.querySelector('.pageImage');
+    if (box?.classList.contains('loaded') && pageImg?.src && imgEl) {
+      if (imgEl.src !== pageImg.src) imgEl.src = pageImg.src;
+      imgEl.hidden = false;
+    } else if (imgEl) {
+      imgEl.hidden = true;
+    }
+    const max = Math.max(1, this.pages.length - 1);
+    const ratio = clamped / max;
+    const rect = this.range.getBoundingClientRect();
+    const frac = this.rtl ? 1 - ratio : ratio;
+    const center = rect.width ? rect.left + frac * rect.width : window.innerWidth / 2;
+    const clampedX = Math.max(66, Math.min(window.innerWidth - 66, center));
+    preview.style.left = Math.round(clampedX) + 'px';
+    preview.hidden = false;
+  }
+
+  hideScrubPreview(delayMs = 450) {
+    clearTimeout(this.scrubTimer);
+    const preview = document.getElementById('readerScrubPreview');
+    if (!preview) return;
+    if (delayMs <= 0) {
+      preview.hidden = true;
+      return;
+    }
+    this.scrubTimer = setTimeout(() => { preview.hidden = true; }, delayMs);
   }
 
   useChapter(pages, page) {
@@ -112,7 +292,7 @@ class ChapterReader {
   isSpread() {
     const { clientWidth, clientHeight } = this.root;
     return this.settings.spread === 'double' ||
-      (this.settings.spread === 'auto' && clientWidth >= 560 && clientWidth >= clientHeight);
+      (this.settings.spread === 'auto' && clientWidth >= 600 && clientWidth >= clientHeight * .82);
   }
 
   render() {
@@ -132,7 +312,12 @@ class ChapterReader {
       if (group) {
         visible.push(...this.pages.slice(group.first, group.end));
         visible.forEach(box => box.loadPage());
-        for (const neighbor of [this.groups[groupIndex + 1], this.groups[groupIndex - 1]]) {
+        for (const neighbor of [
+          this.groups[groupIndex + 1],
+          this.groups[groupIndex + 2],
+          this.groups[groupIndex + 3],
+          this.groups[groupIndex - 1]
+        ]) {
           if (neighbor) this.pages.slice(neighbor.first, neighbor.end).forEach(box => box.loadPage());
         }
         this.range.max = this.pages.length - 1;
@@ -148,10 +333,14 @@ class ChapterReader {
     visible.forEach((box, index) => {
       box.dataset.visible = visible.length === 1 ? 'single' : (index === Number(this.rtl) ? 'left' : 'right');
     });
+    if(!this.turn)this.pages.forEach((box,i)=>{
+      if(Math.abs(i-this.index)>6)box.unloadPage?.();
+    });
     this.strip.dataset.spread = visible.length === 2 ? 'double' : 'single';
     this.root.classList.toggle('hasBookPages', visible.length > 0);
     this.applyFill();
     document.getElementById('readerPageControls').hidden = visible.length === 0;
+    window.scheduleCaptions?.();
   }
 
   // Страница чуть уже половины экрана — по бокам полосы фона. Если до заполнения не хватает до 6%,
@@ -160,13 +349,17 @@ class ChapterReader {
     const visible = [...this.strip.querySelectorAll('.page[data-visible]')];
     const { width, height } = this.strip.getBoundingClientRect();
     const gap = visible.length === 2 ? parseFloat(getComputedStyle(this.strip).columnGap) || 0 : 0;
+    const smart = this.settings.fill === 'smart';
     for (const box of this.strip.querySelectorAll('.page.fillPage')) box.classList.remove('fillPage');
     for (const box of visible) {
       const image = box.querySelector('.pageImage');
       if (!image?.naturalWidth || !width || !height) continue;
+      const crop = window.applySmartCropToImage?.(image, smart);
+      const effW = crop ? image.naturalWidth * (1 - crop.l - crop.r) : image.naturalWidth;
+      const effH = crop ? image.naturalHeight * (1 - crop.t - crop.b) : image.naturalHeight;
       const slot = (width - gap) / visible.length;
-      const contain = Math.min(slot / image.naturalWidth, height / image.naturalHeight);
-      if (readerFit(slot, height, image.naturalWidth, image.naturalHeight, this.fillLimit) > contain) box.classList.add('fillPage');
+      const contain = Math.min(slot / effW, height / effH);
+      if (readerFit(slot, height, effW, effH, this.fillLimit) > contain) box.classList.add('fillPage');
     }
   }
 
@@ -179,6 +372,7 @@ class ChapterReader {
   }
 
   changePage(index) {
+    this.resetZoom();
     this.index = index;
     this.render();
     this.onChange('page');
@@ -210,9 +404,33 @@ class ChapterReader {
   }
 
   pointerDown(event) {
-    if (!this.active || !this.current || !event.isPrimary || event.button !== 0 ||
+    if (!this.active || !this.current || event.button !== 0 ||
         event.target.closest('button,a')) {
       this.pointer = null;
+      return;
+    }
+    this.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    try { this.strip.setPointerCapture(event.pointerId); } catch {}
+    if (this.pointers.size === 2) {
+      this.cancelTap();
+      this.stopTurn();
+      this.pointer = null;
+      this.panDrag = null;
+      const [a, b] = [...this.pointers.values()];
+      this.pinch = {
+        dist: Math.max(10, Math.hypot(a.x - b.x, a.y - b.y)),
+        zoom: this.zoom,
+        panX: this.panX,
+        panY: this.panY,
+        midX: (a.x + b.x) / 2,
+        midY: (a.y + b.y) / 2
+      };
+      return;
+    }
+    if (!event.isPrimary) return;
+    if (this.zoom > 1) {
+      this.panDrag = { x: event.clientX, y: event.clientY, panX: this.panX, panY: this.panY, moved: false };
+      this.pointer = { x: event.clientX, y: event.clientY, time: performance.now() };
       return;
     }
     if (this.turn) {
@@ -220,7 +438,6 @@ class ChapterReader {
       this.stopTurn();
       if (ending !== null) this.changePage(ending);
     }
-    this.strip.setPointerCapture(event.pointerId);
     const pointer = { x: event.clientX, y: event.clientY, time: performance.now() };
     if (this.canCurl()) {
       const rect = this.strip.getBoundingClientRect();
@@ -247,6 +464,27 @@ class ChapterReader {
   }
 
   pointerMove(event) {
+    if (this.pointers.has(event.pointerId)) {
+      this.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    }
+    if (this.pointers.size === 2 && this.pinch) {
+      const [a, b] = [...this.pointers.values()];
+      const dist = Math.max(10, Math.hypot(a.x - b.x, a.y - b.y));
+      const midX = (a.x + b.x) / 2, midY = (a.y + b.y) / 2;
+      this.zoom = Math.max(1, Math.min(3.5, this.pinch.zoom * (dist / this.pinch.dist)));
+      this.panX = this.pinch.panX + (midX - this.pinch.midX);
+      this.panY = this.pinch.panY + (midY - this.pinch.midY);
+      this.applyTransform();
+      return;
+    }
+    if (this.panDrag && event.isPrimary) {
+      const dx = event.clientX - this.panDrag.x, dy = event.clientY - this.panDrag.y;
+      if (Math.hypot(dx, dy) > 4) this.panDrag.moved = true;
+      this.panX = this.panDrag.panX + dx;
+      this.panY = this.panDrag.panY + dy;
+      this.applyTransform();
+      return;
+    }
     if (!this.pointer || !event.isPrimary) return;
     const pointer = this.pointer;
     const dx = event.clientX - pointer.x, dy = event.clientY - pointer.y;
@@ -273,6 +511,21 @@ class ChapterReader {
   }
 
   pointerUp(event) {
+    this.pointers.delete(event.pointerId);
+    if (this.pinch && this.pointers.size < 2) {
+      this.pinch = null;
+      if (this.zoom < 1.06) this.resetZoom();
+      this.pointer = null;
+      this.panDrag = null;
+      return;
+    }
+    if (this.panDrag) {
+      const moved = this.panDrag.moved;
+      this.panDrag = null;
+      this.pointer = null;
+      if (!moved && event.isPrimary) this.handleTap(event);
+      return;
+    }
     if (!this.pointer || !event.isPrimary) return;
     const { x, y, time } = this.pointer;
     const dx = event.clientX - x, dy = event.clientY - y;
@@ -284,11 +537,48 @@ class ChapterReader {
     } else if (Math.abs(dx) > 35 && Math.abs(dx) > 1.25 * Math.abs(dy)) {
       this.step((dx < 0 ? 1 : -1) * (this.rtl ? -1 : 1));
     } else if (Math.hypot(dx, dy) < 12) {
-      const bounds = this.strip.getBoundingClientRect();
-      const hit = (event.clientX - bounds.left) / bounds.width;
-      if (hit > .24 && hit < .76) this.onChange('chrome');
-      else this.step((hit < .24 ? -1 : 1) * (this.rtl ? -1 : 1));
+      this.handleTap(event);
     }
+  }
+
+  togglePageZoom(x,y){
+    if(!this.active){setScrollZoom(scrollZoom>1.05?1:2,x,y);return;}
+    if(this.zoom>1){this.resetZoom();return;}
+    const rect=this.root.getBoundingClientRect();
+    this.zoom = 2.1;
+    this.panX=(rect.left+rect.width/2-x)*(this.zoom-1);
+    this.panY=(rect.top+rect.height/2-y)*(this.zoom-1);
+    this.applyTransform();
+  }
+
+  cancelTap(){
+    this.lastTap=null;
+    clearTimeout(this.tapTimer);
+  }
+
+  centerTap(x,y){
+    const now=performance.now(),delay=Number(this.settings.doubleDelay)||300;
+    const panel=this.settings.panelGesture,zoom=this.settings.zoomGesture;
+    clearTimeout(this.tapTimer);
+    if(this.lastTap&&now-this.lastTap.time<=delay&&Math.hypot(x-this.lastTap.x,y-this.lastTap.y)<42){
+      this.lastTap=null;
+      if(panel==='double')this.onChange('chrome');
+      else if(zoom==='double')this.togglePageZoom(x,y);
+      return;
+    }
+    this.lastTap={x,y,time:now};
+    this.tapTimer=setTimeout(()=>{
+      this.lastTap=null;
+      if(panel==='tap'&&!this.root.hidden)this.onChange('chrome');
+    },delay+5);
+  }
+
+  handleTap(event) {
+    const bounds=this.root.getBoundingClientRect();
+    const hit=(event.clientX-bounds.left)/bounds.width;
+    const edge=Number(this.settings.tapWidth||24)/100;
+    if(hit>edge&&hit<1-edge)this.centerTap(event.clientX,event.clientY);
+    else if(this.zoom<=1&&this.settings.edgeAction!=='off')this.step((hit<=edge?-1:1)*(this.rtl?-1:1));
   }
 
   pageLayout(index, bounds) {
@@ -382,7 +672,7 @@ class ChapterReader {
     context.save();
     context.transform(1 - 2 * nx * nx, -2 * nx * ny, -2 * nx * ny, 1 - 2 * ny * ny, 2 * nx * axis, 2 * ny * axis);
     pathReaderLeaf(context, loose);
-    context.fillStyle = '#f3e8d6';
+    context.fillStyle = { black: '#141518', dark: '#22242b', sepia: '#e2cfa9', light: '#f3e8d6' }[this.settings.paper] || '#22242b';
     context.shadowColor = 'rgba(0,0,0,.5)';
     context.shadowBlur = Math.min(24, shadowWidth);
     context.shadowOffsetY = 4;
@@ -444,9 +734,107 @@ class ChapterReader {
 }
 
 function drawReaderPage(context, source, dest = source) {
-  if (!source.image?.complete || !source.image.naturalWidth || !dest.height) return;
-  context.drawImage(source.image, dest.x, dest.y, dest.width, dest.height);
+  const img = source.image;
+  if (!img?.complete || !img.naturalWidth || !dest.height) return;
+  const readerEl = document.getElementById('reader');
+  const useSmart = readerEl?.querySelector('select[name="fill"]')?.value === 'smart';
+  const crop = useSmart ? detectSmartCrop(img) : null;
+  if (crop && (crop.t || crop.r || crop.b || crop.l)) {
+    const nw = img.naturalWidth, nh = img.naturalHeight;
+    context.drawImage(img, nw * crop.l, nh * crop.t, nw * (1 - crop.l - crop.r), nh * (1 - crop.t - crop.b),
+      dest.x, dest.y, dest.width, dest.height);
+    return;
+  }
+  context.drawImage(img, dest.x, dest.y, dest.width, dest.height);
 }
+
+let smartCropCanvas = null;
+function detectSmartCrop(image) {
+  if (!image?.complete || !image.naturalWidth || !image.naturalHeight) return null;
+  if (image._smartCrop !== undefined) return image._smartCrop;
+  try {
+    const cw = 96, ch = 128;
+    if (!smartCropCanvas) {
+      smartCropCanvas = document.createElement('canvas');
+      smartCropCanvas.width = cw;
+      smartCropCanvas.height = ch;
+    }
+    const ctx = smartCropCanvas.getContext('2d', { willReadFrequently: true });
+    ctx.clearRect(0, 0, cw, ch);
+    ctx.drawImage(image, 0, 0, cw, ch);
+    const data = ctx.getImageData(0, 0, cw, ch).data;
+    const rowBlank = y => {
+      let min = 255, max = 0, sum = 0, darkOrEdge = 0;
+      const off = y * cw * 4;
+      for (let x = 0; x < cw; x++) {
+        const i = off + x * 4;
+        const l = (data[i] * 77 + data[i + 1] * 150 + data[i + 2] * 29) >> 8;
+        if (l < min) min = l;
+        if (l > max) max = l;
+        sum += l;
+      }
+      const avg = sum / cw;
+      for (let x = 0; x < cw; x++) {
+        const i = off + x * 4;
+        const l = (data[i] * 77 + data[i + 1] * 150 + data[i + 2] * 29) >> 8;
+        if (Math.abs(l - avg) > 18) darkOrEdge++;
+      }
+      return (avg > 234 || avg < 22) && darkOrEdge <= cw * 0.04 && (max - min) < 48;
+    };
+    const colBlank = x => {
+      let min = 255, max = 0, sum = 0, darkOrEdge = 0;
+      for (let y = 0; y < ch; y++) {
+        const i = (y * cw + x) * 4;
+        const l = (data[i] * 77 + data[i + 1] * 150 + data[i + 2] * 29) >> 8;
+        if (l < min) min = l;
+        if (l > max) max = l;
+        sum += l;
+      }
+      const avg = sum / ch;
+      for (let y = 0; y < ch; y++) {
+        const i = (y * cw + x) * 4;
+        const l = (data[i] * 77 + data[i + 1] * 150 + data[i + 2] * 29) >> 8;
+        if (Math.abs(l - avg) > 18) darkOrEdge++;
+      }
+      return (avg > 234 || avg < 22) && darkOrEdge <= ch * 0.04 && (max - min) < 48;
+    };
+    const maxY = Math.floor(ch * 0.16), maxX = Math.floor(cw * 0.16);
+    let top = 0, bottom = 0, left = 0, right = 0;
+    while (top < maxY && rowBlank(top)) top++;
+    while (bottom < maxY && rowBlank(ch - 1 - bottom)) bottom++;
+    while (left < maxX && colBlank(left)) left++;
+    while (right < maxX && colBlank(cw - 1 - right)) right++;
+    const pad = 0.008;
+    const t = Math.max(0, top / ch - pad);
+    const b = Math.max(0, bottom / ch - pad);
+    const l = Math.max(0, left / cw - pad);
+    const r = Math.max(0, right / cw - pad);
+    const res = (t + b + l + r) >= 0.015 ? { t, r, b, l } : { t: 0, r: 0, b: 0, l: 0 };
+    image._smartCrop = res;
+    return res;
+  } catch {
+    image._smartCrop = null;
+    return null;
+  }
+}
+
+window.applySmartCropToImage = (img, enabled) => {
+  if (!img) return null;
+  if (!enabled) {
+    img.style.objectViewBox = '';
+    delete img.dataset.smartCropped;
+    return null;
+  }
+  const c = detectSmartCrop(img);
+  if (c && (c.t || c.r || c.b || c.l)) {
+    img.style.objectViewBox = `inset(${(c.t * 100).toFixed(2)}% ${(c.r * 100).toFixed(2)}% ${(c.b * 100).toFixed(2)}% ${(c.l * 100).toFixed(2)}%)`;
+    img.dataset.smartCropped = '1';
+    return c;
+  }
+  img.style.objectViewBox = '';
+  delete img.dataset.smartCropped;
+  return null;
+};
 
 function clipReaderLeaf(corners, nx, ny, axis, side) {
   const clipped = [];

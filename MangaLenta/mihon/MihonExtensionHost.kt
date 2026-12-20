@@ -11,6 +11,7 @@ import eu.kanade.tachiyomi.network.JavaScriptEngine
 import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.SourceFactory
+import eu.kanade.tachiyomi.source.model.Filter
 import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.source.model.SChapter
 import eu.kanade.tachiyomi.source.model.SManga
@@ -20,6 +21,7 @@ import java.io.IOException
 import java.net.URI
 import java.nio.file.Files
 import java.security.MessageDigest
+import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
@@ -92,7 +94,9 @@ class MihonExtensionHost private constructor(private val context: Context) {
             "remove" -> remove(request.getString("packageName"))
             "enable" -> enable(request.getString("source"), request.getBoolean("enabled"))
             "search" -> search(source(request), request.getString("query"))
-            "browse" -> browse(source(request), request.getInt("page"), request.optBoolean("latest"))
+            "browse" -> browse(source(request), request.getInt("page"), request.optBoolean("latest"),
+                request.optString("query"), request.optJSONArray("filters"))
+            "filters" -> JSONObject().put("filters", filtersJson(source(request).source.getFilterList()))
             "chapters" -> chapters(source(request), request.getString("titleId"), request.optString("title"))
             "pages" -> pages(source(request), request.getString("chapterId"), request.optString("label"))
             else -> throw IOException("Неизвестная команда расширения")
@@ -221,7 +225,9 @@ class MihonExtensionHost private constructor(private val context: Context) {
     @Synchronized
     private fun remove(packageName: String): JSONObject {
         val extension = installed[packageName] ?: return list()
-        if (!preferences.edit().remove("installed:$packageName").commit()) throw IOException("Не удалось удалить расширение")
+        val editor = preferences.edit().remove("installed:$packageName")
+        extension.sources.forEach { editor.remove("enabled:${it.key}") }
+        if (!editor.commit()) throw IOException("Не удалось удалить расширение")
         installed.remove(packageName)
         extension.file.delete()
         return list()
@@ -260,13 +266,57 @@ class MihonExtensionHost private constructor(private val context: Context) {
         }
     }
 
-    private fun browse(entry: SourceEntry, page: Int, latest: Boolean): JSONObject = runBlocking {
+    private fun browse(entry: SourceEntry, page: Int, latest: Boolean, query: String, filters: JSONArray?): JSONObject = runBlocking {
         require(page > 0) { "Некорректный номер страницы каталога" }
         withTimeout(NETWORK_TIMEOUT) {
-            val result = if (latest && entry.source.supportsLatest) entry.source.getLatestUpdates(page)
-                else entry.source.getPopularManga(page)
+            val result = when {
+                query.isNotBlank() || filters != null -> {
+                    val list = entry.source.getFilterList()
+                    if (filters != null) applyFilters(list, filters)
+                    entry.source.getSearchManga(page, query.trim(), list)
+                }
+                latest && entry.source.supportsLatest -> entry.source.getLatestUpdates(page)
+                else -> entry.source.getPopularManga(page)
+            }
             JSONObject().put("items", JSONArray(result.mangas.map { manga -> mangaJson(entry, manga) }))
                 .put("more", result.hasNextPage)
+        }
+    }
+
+    // Source filters as plain JSON for the catalogue panel; the page sends the same tree back with new states.
+    private fun filtersJson(list: List<*>): JSONArray = JSONArray(list.map { filter ->
+        val json = JSONObject()
+        when (filter) {
+            is Filter.Header -> json.put("type", "header").put("name", filter.name)
+            is Filter.Separator -> json.put("type", "separator")
+            is Filter.Select<*> -> json.put("type", "select").put("name", filter.name).put("state", filter.state)
+                .put("values", JSONArray(filter.values.map { it.toString() }))
+            is Filter.Text -> json.put("type", "text").put("name", filter.name).put("state", filter.state)
+            is Filter.CheckBox -> json.put("type", "checkbox").put("name", filter.name).put("state", filter.state)
+            is Filter.TriState -> json.put("type", "tristate").put("name", filter.name).put("state", filter.state)
+            is Filter.Group<*> -> json.put("type", "group").put("name", filter.name).put("filters", filtersJson(filter.state))
+            is Filter.Sort -> json.put("type", "sort").put("name", filter.name).put("values", JSONArray(filter.values.toList()))
+                .put("state", filter.state?.let { JSONObject().put("index", it.index).put("ascending", it.ascending) })
+            else -> json.put("type", "unknown")
+        }
+    })
+
+    // Applies states by position onto a fresh getFilterList(); entries whose name no longer matches are skipped.
+    private fun applyFilters(list: List<*>, states: JSONArray) {
+        list.forEachIndexed { index, filter ->
+            val state = states.optJSONObject(index) ?: return@forEachIndexed
+            if (filter !is Filter<*> || state.optString("name") != filter.name) return@forEachIndexed
+            when (filter) {
+                is Filter.Select<*> -> filter.state = state.optInt("state", filter.state).coerceIn(0, maxOf(0, filter.values.size - 1))
+                is Filter.Text -> filter.state = state.optString("state", filter.state)
+                is Filter.CheckBox -> filter.state = state.optBoolean("state", filter.state)
+                is Filter.TriState -> filter.state = state.optInt("state", filter.state).coerceIn(0, 2)
+                is Filter.Group<*> -> state.optJSONArray("filters")?.let { applyFilters(filter.state, it) }
+                is Filter.Sort -> filter.state = state.optJSONObject("state")?.let {
+                    Filter.Sort.Selection(it.optInt("index").coerceIn(0, maxOf(0, filter.values.size - 1)), it.optBoolean("ascending"))
+                }
+                else -> Unit
+            }
         }
     }
 
@@ -306,14 +356,33 @@ class MihonExtensionHost private constructor(private val context: Context) {
 
     @Synchronized
     private fun imageUrl(entry: SourceEntry, page: Page?, url: String?): String {
+        if (page == null && url != null) {
+            val encoded = Base64.getUrlEncoder().withoutPadding()
+                .encodeToString("${entry.key}\n$url".toByteArray(Charsets.UTF_8))
+            return COVER_PREFIX + encoded
+        }
         val key = UUID.randomUUID().toString()
         images[key] = Image(entry, page, url)
         return IMAGE_PREFIX + key
     }
 
     fun openImage(address: String): Response {
-        val job = synchronized(this) { images[address.removePrefix(IMAGE_PREFIX)] }
-            ?: throw IOException("Обнови список страниц расширения")
+        val job = if (address.startsWith(COVER_PREFIX)) {
+            val decoded = runCatching {
+                String(Base64.getUrlDecoder().decode(address.removePrefix(COVER_PREFIX)), Charsets.UTF_8)
+            }.getOrNull() ?: throw IOException("Некорректный адрес обложки расширения")
+            val sep = decoded.indexOf('\n')
+            if (sep <= 0) throw IOException("Некорректный адрес обложки расширения")
+            val sourceKey = decoded.substring(0, sep)
+            val rawUrl = decoded.substring(sep + 1)
+            val entry = synchronized(this) {
+                installed.values.asSequence().flatMap { it.sources.asSequence() }.firstOrNull { it.key == sourceKey }
+            } ?: throw IOException("Расширение для обложки не установлено")
+            Image(entry, null, rawUrl)
+        } else {
+            synchronized(this) { images[address.removePrefix(IMAGE_PREFIX)] }
+                ?: throw IOException("Обнови список страниц расширения")
+        }
         return runBlocking {
             withTimeout(NETWORK_TIMEOUT) {
                 val source = job.entry.source
@@ -341,34 +410,66 @@ class MihonExtensionHost private constructor(private val context: Context) {
 
     /** Followed titles from extensions, mirrored from the WebView: [{source, id, title}]. */
     fun syncFollowed(json: String) {
-        JSONArray(json)
-        preferences.edit().putString("follows", json).apply()
+        val array = JSONArray(json)
+        val activeKeys = HashSet<String>()
+        for (i in 0 until array.length()) {
+            val item = array.optJSONObject(i) ?: continue
+            val s = item.optString("source")
+            val id = item.optString("id")
+            if (s.isNotEmpty() && id.isNotEmpty()) activeKeys.add("seen:$s\n$id")
+        }
+        val editor = preferences.edit().putString("follows", json)
+        for (key in preferences.all.keys) {
+            if (key.startsWith("seen:") && key !in activeKeys) editor.remove(key)
+        }
+        editor.apply()
     }
 
     /**
      * Fetches chapter lists of followed titles and returns (title, new chapter names) for each title
-     * with chapters not seen on the previous run. The first run only records a baseline.
+     * with chapters not seen on the previous run. Use the subscription baseline on the first run.
      */
     fun checkFollowed(): List<Pair<String, List<String>>> {
         val follows = JSONArray(preferences.getString("follows", "[]"))
-        val found = mutableListOf<Pair<String, List<String>>>()
-        for (i in 0 until follows.length()) {
-            if (Thread.currentThread().isInterrupted) break
-            val follow = follows.getJSONObject(i)
-            val id = follow.getString("id")
-            val rows = runCatching {
-                chapters(source(follow), id, follow.optString("title")).getJSONArray("rows")
-            }.getOrNull() ?: continue
-            val chapters = (0 until rows.length()).map(rows::getJSONObject)
-            val key = "seen:${follow.getString("source")}\n$id"
-            val seen = preferences.getString(key, null)?.let { JSONArray(it) }?.let { list -> (0 until list.length()).map(list::getString).toSet() }
-            if (seen != null) {
-                val fresh = chapters.filter { it.getString("id") !in seen }.map { it.optString("label") }
-                if (fresh.isNotEmpty()) found += follow.optString("title") to fresh
+        if (follows.length()==0) return emptyList()
+        val pool=java.util.concurrent.Executors.newFixedThreadPool(2)
+        val tasks=(0 until follows.length()).map { i ->
+            java.util.concurrent.Callable {
+                val follow=follows.getJSONObject(i)
+                val id=follow.getString("id")
+                val rows=chapters(source(follow),id,follow.optString("title")).getJSONArray("rows")
+                val items=(0 until rows.length()).map(rows::getJSONObject)
+                require(items.isNotEmpty())
+                val key="seen:${follow.getString("source")}\n$id"
+                val previous=preferences.getString(key,null)
+                val seen=previous?.let { JSONArray(it) }?.let { list -> (0 until list.length()).map(list::getString).toSet() }
+                val fresh=if(seen!=null)items.filter { it.getString("id") !in seen }
+                    else if(follow.has("known")){
+                        val known=follow.getJSONArray("known").let { list -> (0 until list.length()).map(list::getString).toSet() }
+                        items.filter {
+                            val n=it.optString("n","").replace(',','.')
+                            val v=it.optString("v","").replace(',','.')
+                            val chapterKey=if(n.isEmpty())"id:${it.getString("id")}" else "chapter:$v|$n"
+                            chapterKey !in known
+                        }
+                    }else emptyList()
+                if(!Thread.currentThread().isInterrupted)
+                    preferences.edit().putString(key,JSONArray(items.map { it.getString("id") }).toString()).apply()
+                fresh.map { it.optString("label") }
             }
-            preferences.edit().putString(key, JSONArray(chapters.map { it.getString("id") }).toString()).apply()
         }
-        return found
+        try {
+            val log=JSONArray()
+            val found=mutableListOf<Pair<String,List<String>>>()
+            pool.invokeAll(tasks,120,java.util.concurrent.TimeUnit.SECONDS).forEachIndexed { index, future ->
+                val labels=runCatching { future.get() }.getOrNull()
+                val title=follows.getJSONObject(index).optString("title")
+                log.put(JSONObject().put("title",title).put("failed",labels==null))
+                if(!labels.isNullOrEmpty())found.add(title to labels)
+            }
+            preferences.edit().putString("lastChecks",JSONObject().put("time",System.currentTimeMillis()).put("rows",log).toString()).apply()
+            return found
+        }finally{pool.shutdownNow()}
     }
 
     // Page address on the site itself, for signing in inside the app's WebView.
@@ -450,8 +551,9 @@ class MihonExtensionHost private constructor(private val context: Context) {
         private val SUPPORTED = setOf("1.4", "1.6")
         private const val MAX_APK = 64L * 1024 * 1024
         private val STAGE_TTL = TimeUnit.MINUTES.toMillis(10)
-        private const val NETWORK_TIMEOUT = 25000L
+        private const val NETWORK_TIMEOUT = 35000L
         const val IMAGE_PREFIX = "https://reader.local/mihon-image/"
+        const val COVER_PREFIX = "https://reader.local/mihon-cover/"
         @Volatile private var instance: MihonExtensionHost? = null
 
         @JvmStatic

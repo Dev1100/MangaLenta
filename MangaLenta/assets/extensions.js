@@ -10,7 +10,7 @@ let mihonTab='installed';
 let mihonBrowseState=null;
 
 function mihonStorage(key,fallback){
-  try{return JSON.parse(localStorage.getItem(key))??fallback;}catch{return fallback;}
+  try{return JSON.parse(vault.getItem(key))??fallback;}catch{return fallback;}
 }
 
 function mihonRequest(action,fields={}){
@@ -81,6 +81,7 @@ function updateMihonSources(data){
     for(const cached of searchCache.keys())if(cached.startsWith(adapter.name+'|'))searchCache.delete(cached);
   }
   store('mihonSourceNames',JSON.stringify(names));
+  if(typeof refreshDiscoverySources==='function')refreshDiscoverySources();
 }
 
 function initMihonSources(){
@@ -111,9 +112,12 @@ function setMihonTab(tab){
 }
 
 async function addMihonRepository(value){
-  const entered=new URL(value.trim());
-  const url=['mihon:','tachiyomi:'].includes(entered.protocol)&&entered.hostname==='add-repo'
-    ?new URL(entered.searchParams.get('url')):entered;
+  let entered,url;
+  try{
+    entered=new URL(value.trim());
+    url=['mihon:','tachiyomi:'].includes(entered.protocol)&&entered.hostname==='add-repo'
+      ?new URL(entered.searchParams.get('url')):entered;
+  }catch{throw Error('Введи корректную HTTPS-ссылку на репозиторий');}
   if(url.protocol!=='https:'||url.username||url.password)throw Error('Введи HTTPS-ссылку на репозиторий');
   if(mihonRepositories.some(row=>row.url===url.href))throw Error('Этот репозиторий уже подключён');
   mihonNotice('Загружаем репозиторий…');
@@ -292,13 +296,87 @@ function openMihon(){
   if(mihonTab==='catalog'&&!mihonCatalogLoaded&&mihonRepositories.length)mihonTask(refreshMihonCatalog);
 }
 
-function openMihonBrowse(source,latest=false){
+// Source filters (genres, sort, status…) come from the extension's FilterList as JSON. The form keeps a reader
+// per field and sends the same tree back with the chosen states; the host applies it by position.
+const mihonFilterCache=new Map();
+let mihonFilterForm=null;
+function mihonFilterFields(filters){
+  const root=document.createDocumentFragment(),readers=[];
+  for(const f of filters){
+    const base={type:f.type,name:f.name};
+    let read=()=>base;
+    if(f.type==='header')root.append(text('p',f.name,'note'));
+    else if(f.type==='select'||f.type==='sort'){
+      const select=document.createElement('select');
+      if(f.type==='sort')select.append(new Option('По умолчанию',''));
+      f.values.forEach((value,i)=>select.append(new Option(value,String(i))));
+      select.value=f.type==='sort'?(f.state?String(f.state.index):''):String(f.state);
+      const label=text('label',f.name);label.append(select);root.append(label);
+      let ascending;
+      if(f.type==='sort'){
+        ascending=document.createElement('input');ascending.type='checkbox';ascending.checked=Boolean(f.state?.ascending);
+        const check=text('label','','mihonCheck');check.append(ascending,'По возрастанию');root.append(check);
+      }
+      read=()=>({...base,state:f.type==='sort'?(select.value===''?null:{index:Number(select.value),ascending:ascending.checked}):Number(select.value)});
+    }else if(f.type==='text'){
+      const input=document.createElement('input');input.type='text';input.value=f.state||'';
+      const label=text('label',f.name);label.append(input);root.append(label);
+      read=()=>({...base,state:input.value});
+    }else if(f.type==='checkbox'||f.type==='tristate'){
+      // Chip: tap cycles off → on (→ excluded for tri-state).
+      const chip=action(f.name,()=>{
+        const next=(Number(chip.dataset.state)+1)%(f.type==='tristate'?3:2);
+        chip.dataset.state=String(next);chip.setAttribute('aria-pressed',String(next===1));
+        chip.textContent=(next===2?'− ':'')+f.name;
+      },'mihonChip');
+      const state=f.type==='checkbox'?Number(Boolean(f.state)):f.state||0;
+      chip.dataset.state=String(state);chip.setAttribute('aria-pressed',String(state===1));chip.textContent=(state===2?'− ':'')+f.name;
+      root.append(chip);
+      read=()=>({...base,state:f.type==='checkbox'?chip.dataset.state==='1':Number(chip.dataset.state)});
+    }else if(f.type==='group'){
+      // Long groups (hundreds of tags, years) start folded so the panel stays scannable.
+      const set=document.createElement('details'),inner=mihonFilterFields(f.filters||[]);
+      set.className='mihonFilterGroup';set.open=(f.filters||[]).length<=12;
+      const body=text('div','','mihonFilterGroupBody');body.append(inner.root);
+      set.append(text('summary',f.name),body);root.append(set);
+      read=()=>({...base,filters:inner.read()});
+    }
+    readers.push(read);
+  }
+  return {root,read:()=>readers.map(read=>read())};
+}
+async function loadMihonFilters(source){
+  const form=$('mihonBrowseFilters'),fields=$('mihonFilterFields');
+  form.dataset.source=source.mihonKey;form.elements.query.value='';fields.replaceChildren();mihonFilterForm=null;
+  try{
+    if(!mihonFilterCache.has(source.mihonKey))mihonFilterCache.set(source.mihonKey,(await mihonRequest('filters',{source:source.mihonKey})).filters);
+    if(form.dataset.source!==source.mihonKey)return;
+    mihonFilterForm=mihonFilterFields(mihonFilterCache.get(source.mihonKey));
+    fields.replaceChildren(mihonFilterForm.root);
+  }catch(error){
+    if(form.dataset.source===source.mihonKey)fields.replaceChildren(text('p',error.message||'Фильтры источника недоступны','note error'));
+  }
+}
+function submitMihonFilters(event){
+  event.preventDefault();
+  const source=mihonBrowseState?.source;if(!source)return;
+  $('mihonBrowseFiltersBox').open=false;
+  const query=event.target.elements.query.value.trim();
+  openMihonBrowse(source,false,{query,filters:mihonFilterForm?.read()??null});
+}
+function resetMihonFilters(){
+  const source=mihonBrowseState?.source;if(!source)return;
+  $('mihonBrowseFilters').dataset.source='';openMihonBrowse(source);
+}
+
+function openMihonBrowse(source,latest=false,search=null){
   if(!source||source.mature&&!adultSourcesEnabled())return;
-  mihonBrowseState={source,latest,page:1,more:true,busy:false,seen:new Set()};
+  mihonBrowseState={source,latest,search,page:1,more:true,busy:false,seen:new Set()};
+  if($('mihonBrowseFilters').dataset.source!==source.mihonKey)loadMihonFilters(source);
   $('mihonBrowseTitle').textContent=source.mihonLabel;
-  $('mihonBrowseTabs').hidden=!source.mihonLatest;
-  $('mihonBrowsePopular').setAttribute('aria-pressed',String(!latest));
-  $('mihonBrowseLatest').setAttribute('aria-pressed',String(latest));
+  $('mihonBrowseTabs').hidden=!source.mihonLatest&&!search;
+  $('mihonBrowsePopular').setAttribute('aria-pressed',String(!latest&&!search));
+  $('mihonBrowseLatest').setAttribute('aria-pressed',String(latest&&!search));
   $('mihonBrowseList').replaceChildren();
   show('mihonBrowse');
   return loadMihonBrowsePage();
@@ -307,15 +385,16 @@ function openMihonBrowse(source,latest=false){
 async function loadMihonBrowsePage(){
   const state=mihonBrowseState;
   if(!state||state.busy||!state.more)return;
-  const {source,latest,page}=state;
+  const {source,latest,page,search}=state;
   const status=$('mihonBrowseStatus'),more=$('mihonBrowseMore'),list=$('mihonBrowseList');
   const active=()=>state===mihonBrowseState;
   state.busy=true;
   more.hidden=true;
   status.classList.remove('error');
+  $('mihonBrowse').querySelector('.mihonBrowseLogin')?.remove();
   status.textContent='Получаем каталог…';
   try{
-    const data=await mihonRequest('browse',{source:source.mihonKey,page,latest});
+    const data=await mihonRequest('browse',{source:source.mihonKey,page,latest,...(search?{query:search.query,filters:search.filters}:{})});
     if(!active())return;
     for(const title of data.items){
       if(typeof title.id!=='string'||!title.title||excludedTitle(title.title)||state.seen.has(title.id))continue;
@@ -332,15 +411,24 @@ async function loadMihonBrowsePage(){
     }
     state.page++;
     state.more=Boolean(data.more&&data.items.length);
-    status.textContent=list.childElementCount?'':'В каталоге пока нет произведений.';
+    status.textContent=list.childElementCount?'':search?'По этим условиям ничего не найдено.':'В каталоге пока нет произведений.';
     more.textContent='Ещё';
   }catch(error){
     if(!active())return;
+    markMihonLogin(error);
     status.classList.add('error');
     status.textContent=error.message||'Не удалось загрузить каталог.';
+    if(error.access==='login'){
+      const btn=accessButton(source,null,null,'login',()=>loadMihonBrowsePage());
+      btn.classList.add('mihonBrowseLogin');
+      status.after(btn);
+    }
     more.textContent='Повторить';
   }finally{
     state.busy=false;
     if(active())more.hidden=!state.more;
   }
 }
+new IntersectionObserver(entries=>{
+  if(screen==='mihonBrowse'&&!$('mihonBrowseMore').hidden&&$('mihonBrowseMore').textContent==='Ещё'&&entries.some(e=>e.isIntersecting))loadMihonBrowsePage();
+}).observe(document.getElementById('mihonBrowseMore'));
