@@ -4,6 +4,54 @@
 // Prefer rows over columns when both cuts span a whole page.
 function comicFrames(lum,w,h,rtl){
   const frames=[],unit=Math.max(2,Math.round(Math.min(w,h)/420));
+  // A thin gutter can be only two pixels wide, tilted, or interrupted by a
+  // caption. Vote for a line using the paired ink edges on each scanline.
+  function narrowGutter(box,vertical){
+    const from=vertical?box.l:box.t,to=vertical?box.r:box.b;
+    const start=vertical?box.t:box.l,end=vertical?box.b:box.r;
+    const min=Math.max(36,(vertical?w:h)*.11);
+    if(to-from<min*2||end-start<70)return null;
+    const maxGap=Math.max(8,Math.min(32,w*.022)),stride=vertical?1:w;
+    const step=Math.max(2,Math.floor((end-start)/94)),mid=(start+end)/2;
+    const samples=[];
+    for(let j=start+step;j<end-step;j+=step){
+      const offset=vertical?j*w:j,points=[];
+      for(let x=from+2;x<to-2;x++){
+        if(lum[offset+x*stride]<198||lum[offset+(x-1)*stride]>=198)continue;
+        const left=x;
+        while(x<to-2&&lum[offset+x*stride]>=198)x++;
+        const width=x-left;
+        if(width<2||width>maxGap||x>=to-2)continue;
+        if(lum[offset+(left-2)*stride]>95||lum[offset+(x+1)*stride]>95)continue;
+        points.push((x+left)/2);
+      }
+      samples.push({y:j-mid,points});
+    }
+    const tolerance=Math.max(2,Math.round(w*.0025)),votes=new Uint16Array(to-from+2*tolerance+2);
+    let winner=null;
+    const steps=Math.ceil(.16*(end-start)/tolerance);
+    for(let k=-steps;k<=steps;k++){
+      const slope=k*.16/steps;
+      votes.fill(0);
+      for(const {points,y} of samples){
+        let last=-1;
+        for(const x of points){
+          const at=Math.round(x-from-slope*y);
+          if(at<min||at>to-from-min)continue;
+          for(let pos=Math.max(last+1,at);pos<=at+2*tolerance;pos++){
+            const count=++votes[pos];
+            if(!winner||count>winner.count)winner={at:pos+from-tolerance,count,slope};
+          }
+          last=at+2*tolerance;
+        }
+      }
+    }
+    if(!winner||winner.count<samples.length*.48)return null;
+    const {at,slope}=winner;
+    const hits=samples.filter(({points,y})=>points.some(x=>Math.abs(x-at-slope*y)<tolerance+1));
+    if(hits.at(-1).y-hits[0].y<(end-start)*.65)return null;
+    return {at,vertical,slope,score:1.13+winner.count/samples.length+(vertical?0:.32)};
+  }
   function divider(box,vertical){
     const from=vertical?box.l:box.t,to=vertical?box.r:box.b;
     const start=vertical?box.t:box.l,end=vertical?box.b:box.r;
@@ -39,23 +87,27 @@ function comicFrames(lum,w,h,rtl){
         const after=Math.max(...profile.slice(k,k+10).map(p=>p[edge]));
         if(Math.min(before,after)<.18||before+after<.85)continue;
         const score=before+after+Math.min(span/16,.65)-Math.abs(slope)*5+(vertical?0:.28);
-        if(!best||score>best.score)best={score,at,vertical};
+        if(!best||score>best.score)best={score,at,vertical,slope};
       }
       if(best&&best.score>1.8)break;
     }
-    return best;
+    return best||narrowGutter(box,vertical);
   }
   function split(box,depth){
     const row=depth<6&&divider(box,false),column=depth<6&&divider(box,true);
     if(!row&&!column){frames.push(box);return;}
-    if(row&&(!column||row.score>=column.score)){
-      split({...box,b:row.at},depth+1);split({...box,t:row.at},depth+1);
+    if(row&&(!column||row.score>=column.score||row.score>=1.8&&row.score+.55>=column.score)){
+      const above=(x,y)=>y<row.at+row.slope*(x-(box.l+box.r)/2);
+      split({...box,b:row.at,contains:(x,y)=>box.contains(x,y)&&above(x,y)},depth+1);
+      split({...box,t:row.at,contains:(x,y)=>box.contains(x,y)&&!above(x,y)},depth+1);
     }else{
-      const left={...box,r:column.at},right={...box,l:column.at};
+      const before=(x,y)=>x<column.at+column.slope*(y-(box.t+box.b)/2);
+      const left={...box,r:column.at,contains:(x,y)=>box.contains(x,y)&&before(x,y)};
+      const right={...box,l:column.at,contains:(x,y)=>box.contains(x,y)&&!before(x,y)};
       split(rtl?right:left,depth+1);split(rtl?left:right,depth+1);
     }
   }
-  split({l:0,t:0,r:w,b:h},0);
+  split({l:0,t:0,r:w,b:h,contains:()=>true},0);
   return frames;
 }
 function captions({data,w,h,cssScale,rtl=false,vertical=false}){
@@ -382,30 +434,66 @@ function captions({data,w,h,cssScale,rtl=false,vertical=false}){
       detected.splice(i,1,first,second);break;
     }
   }
-  if(vertical){
-    const unique=[];
-    for(const a of detected.sort((a,b)=>a.y-b.y||a.x-b.x)){
-      if(!unique.some(b=>Math.abs(a.x-b.x)<Math.max(a.w,b.w)*.42&&Math.abs(a.y-b.y)<Math.max(a.h,b.h)*.43))unique.push(a);
-    }
-    return unique;
-  }
+  return captionOrder(detected,frames,regions,rtl,vertical);
+}
+// The text centre can be lower in a long speech even when its first line
+// precedes a short reply. Use the same entry point when paging the strip.
+function captionOrder(detected,frames,regions,rtl,vertical){
+  const firstLine=a=>a.y-Math.max(0,a.h/2-1.6*a.s);
   const ordered=[];
-  for(let i=0;i<frames.length;i++){
-    const pending=detected.filter(a=>a.frame===i).sort((a,b)=>a.y-a.h/2-b.y+b.h/2);
-    while(pending.length){
-      const first=pending.shift(),band=[first];
-      while(pending.length&&pending[0].y-pending[0].h/2<first.y-first.h/2+Math.min(first.h*.94,56/cssScale))band.push(pending.shift());
-      for(const a of band.sort((a,b)=>(a.x-b.x)*(rtl?-1:1))){
-        if(!ordered.some(b=>Math.abs(a.x-b.x)<Math.max(a.w,b.w)*.46&&Math.abs(a.y-b.y)<Math.max(a.h,b.h)*.48))ordered.push(a);
-      }
+  if(vertical){
+    for(const a of detected.sort((a,b)=>firstLine(a)-firstLine(b)||a.x-b.x)){
+      if(ordered.some(b=>Math.abs(a.x-b.x)<Math.max(a.w,b.w)*.42&&Math.abs(a.y-b.y)<Math.max(a.h,b.h)*.43))continue;
+      a.readY=firstLine(a);ordered.push(a);
+    }
+    return ordered;
+  }
+  // Evaluate the tilted cuts again after splitting a connected bubble.
+  for(const a of detected){
+    const i=frames.findIndex(f=>f.contains(a.x,a.y));
+    if(i>=0)a.frame=i;
+  }
+  // A bubble crossing a panel border belongs to the panel where it starts.
+  for(const a of detected){
+    const r=regions[a.id];
+    if(!r||r.r-r.l>a.w*3.6||r.b-r.t>a.h*5)continue;
+    for(const b of detected){
+      if(a.id===b.id&&b.y>a.y&&b.y-a.y<a.h+b.h&&Math.abs(a.x-b.x)<Math.max(a.w,b.w))b.frame=a.frame;
     }
   }
-  // Keep the lobes of a connected speech balloon together inside a panel.
-  for(let i=0;i<ordered.length;i++){
-    const a=ordered[i];if(!a.id)continue;
-    const j=ordered.findIndex((b,k)=>k>i&&b.frame===a.frame&&b.id===a.id&&
-      Math.abs(a.x-b.x)<(a.w+b.w)*.85&&Math.abs(a.y-b.y)<(a.h+b.h)*1.25);
-    if(j>i+1)ordered.splice(i+1,0,ordered.splice(j,1)[0]);
+  const extent=a=>{
+    const region=regions[a.id];
+    const pad=Math.min(a.h*.68,a.s*3.5);
+    if(!region||region.b-region.t>a.h*5||region.r-region.l>a.w*3)return [a.y-a.h/2,a.y+a.h/2];
+    return [Math.max(a.y-a.h/2-pad,region.t),Math.min(a.y+a.h/2+pad,region.b)];
+  };
+  function sameRow(a,b){
+    if(Math.abs(a.x-b.x)<Math.min(a.w,b.w)*.55)return false;
+    const [at,ab]=extent(a),[bt,bb]=extent(b);
+    const overlap=Math.min(ab,bb)-Math.max(at,bt);
+    return overlap>Math.min(ab-at,bb-bt)*.32||Math.abs(firstLine(a)-firstLine(b))<Math.min(a.s,b.s)*1.3;
+  }
+  // A full-width row can be found as two local cuts, one per column.
+  // Reconcile aligned cuts before traversing the columns of the grid.
+  const panelOrder=frames.map((_,i)=>i);
+  const slack=Math.max(4,Math.round(Math.max(...frames.map(f=>f.b))*.012));
+  const cuts=frames.map(f=>f.b).filter(y=>frames.every(f=>f.b<=y+slack||f.t>=y-slack));
+  const rowOf=i=>cuts.filter(y=>y<=frames[i].t+slack).length;
+  panelOrder.sort((i,j)=>rowOf(i)-rowOf(j));
+  for(const i of panelOrder){
+    const pending=detected.filter(a=>a.frame===i).sort((a,b)=>firstLine(a)-firstLine(b));
+    while(pending.length){
+      const first=pending[0];
+      // Pick a single entry at a time: its next connected lobe may have
+      // priority over the rest of the row, but never over another panel.
+      const band=pending.filter(a=>a===first||sameRow(first,a));
+      const prev=ordered.at(-1);
+      const connected=prev?.id&&prev.frame===i?pending.find(b=>b.id===prev.id&&
+        Math.abs(prev.x-b.x)<(prev.w+b.w)*.85&&Math.abs(prev.y-b.y)<(prev.h+b.h)*1.25):null;
+      const a=connected||band.sort((a,b)=>(a.x-b.x)*(rtl?-1:1))[0];
+      pending.splice(pending.indexOf(a),1);
+      if(!ordered.some(b=>b.frame===a.frame&&Math.abs(a.x-b.x)<Math.max(a.w,b.w)*.46&&Math.abs(a.y-b.y)<Math.max(a.h,b.h)*.48))ordered.push(a);
+    }
   }
   return ordered;
 }

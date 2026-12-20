@@ -121,3 +121,39 @@ test('В общей белой области два столбца реплик
     assert.equal(boxes[0].x>boxes[1].x,rtl);
   }
 });
+
+test('Узкая наклонная граница отделяет высокий кадр от двух соседних',()=>{
+  const w=540,h=620,data=new Uint8ClampedArray(w*h*4).fill(255);
+  function stroke(x,y,dx,dy){
+    for(let i=y;i<y+dy;i++)data.fill(0,(i*w+x)*4,(i*w+x+dx)*4);
+  }
+  for(let y=0;y<h;y++){
+    const x=230+Math.round(y*.083);
+    stroke(x,y,4,1);stroke(x+7,y,4,1);
+  }
+  stroke(0,294,255,4);stroke(0,306,255,4);
+  for(const [x,y] of [[56,75],[62,358],[350,45],[326,488]]){
+    for(let j=0;j<2;j++)for(let i=0;i<8;i++){
+      const left=x+i*14,top=y+j*20;
+      stroke(left,top,2,11);stroke(left+7,top,2,11);stroke(left,top+5,9,2);
+    }
+  }
+  for(const rtl of [true,false]){
+    const boxes=detect({w,h,data,rtl,cssScale:.5});
+    assert.deepEqual(boxes.map(b=>b.x>280),[rtl,rtl,!rtl,!rtl]);
+    assert.ok(boxes[0].y<boxes[1].y&&boxes[2].y<boxes[3].y);
+  }
+});
+const order=new Function('self',source+';return captionOrder')({});
+test('Длинная реплика начинается выше короткой, хотя её центр ниже',()=>{
+  const boxes=[{x:210,y:150,w:100,h:180,s:10},{x:55,y:110,w:80,h:40,s:10}];
+  const sorted=order(boxes,[],[],false,true);
+  assert.deepEqual(sorted.map(a=>a.x),[210,55]);
+  assert.ok(sorted[0].readY<sorted[1].readY);
+});
+test('Небольшое смещение границ не меняет порядок рядов',()=>{
+  const frames=[[200,0,400,199],[200,199,400,400],[0,0,200,202],[0,202,200,400]]
+    .map(([l,t,r,b])=>({l,t,r,b,contains:(x,y)=>x>=l&&x<r&&y>=t&&y<b}));
+  const boxes=frames.map(({l,t})=>({x:l+70,y:t+80,w:48,h:35,s:9}));
+  assert.deepEqual(order(boxes,frames,[],true,false).map(a=>a.frame),[0,2,1,3]);
+});

@@ -2612,7 +2612,8 @@ function scanCaptions(){
         const x=ox+box.x*hit.sx,y=oy+box.y*hit.sy;
         const docY=y+startY;
         if(vertical){
-          if(y<0||y>=innerHeight)continue;
+          const readY=oy+(a.readY??a.y)*hit.sy;
+          if(readY<0||readY>=innerHeight)continue;
           if(old.some(item=>Math.abs(item.docY-docY)<box.h*hit.sy*.4&&Math.abs(item.x-x)<box.w*hit.sx*.45))continue;
         }
         items.push({hit,x,y,docY,box,frame:a.frame});
@@ -2743,7 +2744,8 @@ async function seekCaption(delta){
         for(const box of boxes){
           const {hit,ox,oy}=frame;
           const x=ox+box.x*hit.sx,y=oy+box.y*hit.sy,docY=origin+y;
-          if(y<0||y>=innerHeight)continue;
+          const readY=oy+(box.readY??box.y)*hit.sy;
+          if(readY<0||readY>=innerHeight)continue;
           if(tour.list.some(a=>Math.abs(a.docY-docY)<box.h*hit.sy*.42&&Math.abs(a.x-x)<box.w*hit.sx*.45))continue;
           list.push({hit,x,y,docY,box,frame:box.frame});
         }
